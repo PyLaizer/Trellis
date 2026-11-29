@@ -5,8 +5,8 @@ export const AEVUM_CHAIN_ID = 44005 as const;
 export const AEVUM_EXPLORER_URL = "https://explorer-test.qday.info" as const;
 export const TUSD8_DECIMALS = 6 as const;
 
-export const DEPLOYED_AT: string | null = null;
-export const IS_PROTOCOL_DEPLOYED: boolean = false;
+export const DEPLOYED_AT: string | null = "2026-11-29T12:58:14.891Z";
+export const IS_PROTOCOL_DEPLOYED: boolean = true;
 
 export const CONTRACT_ADDRESSES: Record<
   | "tUSD8"
@@ -19,10 +19,10 @@ export const CONTRACT_ADDRESSES: Record<
   Address
 > = {
   tUSD8: "0x456569838f1d43009A91ebA4263147Afd7233483",
-  IdentityRegistry: "0x0000000000000000000000000000000000000000",
-  ReputationRegistry: "0x0000000000000000000000000000000000000000",
-  ValidationRegistry: "0x0000000000000000000000000000000000000000",
-  MilestoneEscrow: "0x0000000000000000000000000000000000000000",
-  ProjectManager: "0x0000000000000000000000000000000000000000",
-  DisputeResolution: "0x0000000000000000000000000000000000000000",
+  IdentityRegistry: "0x9e087125E5323A6D33537B7EC25C5E1EA6D8502F",
+  ReputationRegistry: "0x7468080F6C5D30520941cf5B920360996FA0C024",
+  ValidationRegistry: "0x8e49fDb0e3e8C208C21421906f3091a52441E1E3",
+  MilestoneEscrow: "0x08c11703F8fe0Cc4ee1c514C390b454E08a9263A",
+  ProjectManager: "0x890Aea54AeF62baa8b846ED66444a7e70d5AAa96",
+  DisputeResolution: "0x413c87AC63244CBa857cdFae8d63fa5651dAAFA3",
 } as const;

@@ -1,0 +1,19 @@
+{
+  "network": "aevum",
+  "chainId": 44005,
+  "deployedAt": "2026-11-29T12:58:14.891Z",
+  "deployer": "0x198d41a4C31A98Ec51B45dd0f91Fc3138a5AC5Ff",
+  "treasury": "0x198d41a4C31A98Ec51B45dd0f91Fc3138a5AC5Ff",
+  "feeBps": 100,
+  "clientReviewPeriod": 300,
+  "votingPeriod": 3600,
+  "contracts": {
+    "tUSD8": "0x456569838f1d43009A91ebA4263147Afd7233483",
+    "IdentityRegistry": "0x9e087125E5323A6D33537B7EC25C5E1EA6D8502F",
+    "ReputationRegistry": "0x7468080F6C5D30520941cf5B920360996FA0C024",
+    "ValidationRegistry": "0x8e49fDb0e3e8C208C21421906f3091a52441E1E3",
+    "MilestoneEscrow": "0x08c11703F8fe0Cc4ee1c514C390b454E08a9263A",
+    "ProjectManager": "0x890Aea54AeF62baa8b846ED66444a7e70d5AAa96",
+    "DisputeResolution": "0x413c87AC63244CBa857cdFae8d63fa5651dAAFA3"
+  }
+}

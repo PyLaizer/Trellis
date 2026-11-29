@@ -1,6 +1,6 @@
 # Trellis — Progress Tracker
 
-## Overall Status: 🟢 Week 2 Complete & Merged into `main` — Ready for Aevum Testnet Deploy & Week 3 (AI Arbiter Demo, Docs, Docker & Submission)
+## Overall Status: 🟢 Weeks 1 & 2 Complete & Live on QDay Aevum Testnet (`44005`) — Ready for Week 3 (AI Arbiter Demo, Docs, Docker & Submission)
 
 ---
 
@@ -39,9 +39,9 @@
 ### Stage 1E: Integration Tests + Deployment
 - [x] End-to-end integration test suite (`test/integration/TrellisE2E.test.ts` — 82 total passing)
 - [x] Deployment script (`scripts/deploy.ts`) verified via local dry-run with full role wiring & manifest export
-- [ ] Deploy to QDay Aevum Testnet *(ready — awaiting user `.env` + `tQDAY` faucet confirmation)*
-- [ ] Verify contracts on Aevum explorer
-- **Status:** 🟡 Ready for Aevum Testnet Deployment
+- [x] Deployed all 6 contracts live to QDay Aevum Testnet (`chainId: 44005`) + wired & verified all `AccessControl` roles (`deployments/aevum.json`)
+- [x] Synced live Aevum addresses to `frontend/src/lib/contracts/addresses.ts` (`IS_PROTOCOL_DEPLOYED = true`)
+- **Status:** ✅ Complete (Live on QDay Aevum Testnet)
 
 ---
 
