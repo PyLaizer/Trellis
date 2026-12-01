@@ -1,6 +1,6 @@
 # Trellis — Progress Tracker
 
-## Overall Status: 🟢 Stage 3A Complete (`feat/stage-3a-ai-arbiter`) — Ready to Seed Aevum & Start Stage 3D (Docs + Docker)
+## Overall Status: 🟢 Stage 3A Merged into `main` (3 AI Arbiters Live on Aevum) — Ready for Stage 3D (Docs + Docker)
 
 ---
 
@@ -102,7 +102,8 @@
 - [x] `scripts/seed-aevum.ts` (idempotently seeds 3 active ERC-8004 AI Arbiter passports on Aevum Testnet)
 - [x] `scripts/ai-arbiter-agent.ts` (autonomous ERC-8004 AI Arbiter agent with local E2E demo & live Aevum polling/voting mode)
 - [x] Verified end-to-end execution of `npm run arbiter:demo` (2-of-3 quorum auto-settlement, 3/3 `ValidationRegistry` proofs, `100/25` `ReputationRegistry` auto-scores)
-- **Status:** ✅ Complete (on branch `feat/stage-3a-ai-arbiter`)
+- [x] Seeded 3 active ERC-8004 AI Arbiter passports live on QDay Aevum Testnet (`npm run seed:aevum`)
+- **Status:** ✅ Complete & merged into `main`
 
 ### Stage 3B: End-to-End Testing
 - [ ] Full walkthrough on testnet
