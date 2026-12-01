@@ -5,7 +5,9 @@ interface TrellisLogoProps extends SVGProps<SVGSVGElement> {
 }
 
 /**
- * Crisp geometric quantum-lattice emblem in Burnished Copper (#EA7A3D) & Ice Blue (#38BDF8).
+ * Trellis Brand Mark — Concept 2: Woven Trellis Lattice.
+ * Four chamfered diagonal struts (3 Burnished Copper #EA7A3D, 1 Ice Blue #38BDF8)
+ * with 4-fold over-under rotational weave symmetry and crisp negative-space gaps.
  */
 export function TrellisLogo({ size = 32, className, ...props }: TrellisLogoProps) {
   return (
@@ -19,77 +21,31 @@ export function TrellisLogo({ size = 32, className, ...props }: TrellisLogoProps
       aria-hidden="true"
       {...props}
     >
-      <defs>
-        <linearGradient
-          id="trellis-lattice-grad"
-          x1="4"
-          y1="4"
-          x2="32"
-          y2="32"
-          gradientUnits="userSpaceOnUse"
-        >
-          <stop offset="0%" stopColor="#EA7A3D" />
-          <stop offset="100%" stopColor="#38BDF8" />
-        </linearGradient>
-        <linearGradient
-          id="trellis-bg-grad"
-          x1="0"
-          y1="0"
-          x2="36"
-          y2="36"
-          gradientUnits="userSpaceOnUse"
-        >
-          <stop offset="0%" stopColor="#EA7A3D" stopOpacity="0.16" />
-          <stop offset="100%" stopColor="#38BDF8" stopOpacity="0.06" />
-        </linearGradient>
-      </defs>
+      <g transform="rotate(45 18 18)">
+        {/* Strut 1 (0° — Burnished Copper) */}
+        <g fill="#EA7A3D">
+          <rect x="4.5" y="11.4" width="13.6" height="4.6" rx="1.15" />
+          <rect x="26.4" y="11.4" width="5.1" height="4.6" rx="1.15" />
+        </g>
 
-      {/* Rounded container shield */}
-      <rect
-        x="1.25"
-        y="1.25"
-        width="33.5"
-        height="33.5"
-        rx="9"
-        fill="url(#trellis-bg-grad)"
-        stroke="url(#trellis-lattice-grad)"
-        strokeOpacity="0.45"
-        strokeWidth="1.25"
-      />
+        {/* Strut 2 (90° — Ice Blue accent strut) */}
+        <g transform="rotate(90 18 18)" fill="#38BDF8">
+          <rect x="4.5" y="11.4" width="13.6" height="4.6" rx="1.15" />
+          <rect x="26.4" y="11.4" width="5.1" height="4.6" rx="1.15" />
+        </g>
 
-      {/* Outer diamond lattice */}
-      <path
-        d="M18 6.5L29.5 18L18 29.5L6.5 18L18 6.5Z"
-        stroke="url(#trellis-lattice-grad)"
-        strokeWidth="1.6"
-        strokeLinejoin="round"
-      />
+        {/* Strut 3 (180° — Burnished Copper) */}
+        <g transform="rotate(180 18 18)" fill="#EA7A3D">
+          <rect x="4.5" y="11.4" width="13.6" height="4.6" rx="1.15" />
+          <rect x="26.4" y="11.4" width="5.1" height="4.6" rx="1.15" />
+        </g>
 
-      {/* Inner trellis cross-struts */}
-      <path
-        d="M12.25 12.25L23.75 23.75M23.75 12.25L12.25 23.75"
-        stroke="#38BDF8"
-        strokeOpacity="0.7"
-        strokeWidth="1.3"
-        strokeLinecap="round"
-      />
-
-      {/* Center quantum core */}
-      <rect
-        x="15.2"
-        y="15.2"
-        width="5.6"
-        height="5.6"
-        rx="1.2"
-        transform="rotate(45 18 18)"
-        fill="#EA7A3D"
-      />
-
-      {/* Lattice corner nodes */}
-      <circle cx="18" cy="6.5" r="1.75" fill="#F2945E" />
-      <circle cx="29.5" cy="18" r="1.75" fill="#38BDF8" />
-      <circle cx="18" cy="29.5" r="1.75" fill="#38BDF8" />
-      <circle cx="6.5" cy="18" r="1.75" fill="#F2945E" />
+        {/* Strut 4 (270° — Burnished Copper) */}
+        <g transform="rotate(270 18 18)" fill="#EA7A3D">
+          <rect x="4.5" y="11.4" width="13.6" height="4.6" rx="1.15" />
+          <rect x="26.4" y="11.4" width="5.1" height="4.6" rx="1.15" />
+        </g>
+      </g>
     </svg>
   );
 }
