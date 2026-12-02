@@ -1,6 +1,6 @@
 # Trellis — Progress Tracker
 
-## Overall Status: 🟢 Stage 3A Merged into `main` (3 AI Arbiters Live on Aevum) — Ready for Stage 3D (Docs + Docker)
+## Overall Status: 🟢 Stage 3B Live-Mode Fixes Built (`feat/stage-3b-e2e-testing`) — Ready for Live Aevum Walkthrough & Stage 3C
 
 ---
 
@@ -106,9 +106,11 @@
 - **Status:** ✅ Complete & merged into `main`
 
 ### Stage 3B: End-to-End Testing
-- [ ] Full walkthrough on testnet
-- [ ] Bug fixes + edge cases
-- **Status:** ⬜ Not Started
+- [x] Live Aevum Testnet contract state & RPC verification (`Active Arbiters: 3`, `Total Disputes: 0` on `0x413c...AFA3`)
+- [x] Audited all 6 frontend pages in live mode (`IS_PROTOCOL_DEPLOYED = true`) and fixed all P0/P1/P2 findings (live Dashboard reads, Dispute hydration, Workspace `chainId` + timeline, JSON-RPC batching, wrong-network `useSwitchChain` guards, SSR hydration, empty states)
+- [x] Verified clean `npm run build` on `feat/stage-3b-e2e-testing` (0 TypeScript/lint errors across all 6 routes + `/icon.svg`)
+- [ ] Full browser walkthrough on QDay Aevum Testnet (ready for user test)
+- **Status:** 🟡 Ready for User Live Walkthrough (on branch `feat/stage-3b-e2e-testing`)
 
 ### Stage 3C: UI Polish
 - [ ] Loading states

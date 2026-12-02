@@ -35,6 +35,8 @@ import { formatUnits, zeroAddress } from "viem";
 import {
   useAccount,
   useReadContract,
+  useReadContracts,
+  useSwitchChain,
   useWaitForTransactionReceipt,
   useWriteContract,
 } from "wagmi";
@@ -45,11 +47,14 @@ import {
   RateCounterpartyModal,
   SubmitDeliverableModal,
 } from "@/components/projects/MilestoneActionModals";
+import { parseAgentCardUri } from "@/lib/agentCard";
 import { aevumTestnet } from "@/lib/chains";
 import {
   DISPUTE_RESOLUTION_ABI,
+  IDENTITY_REGISTRY_ABI,
   MILESTONE_ESCROW_ABI,
   PROJECT_MANAGER_ABI,
+  REPUTATION_REGISTRY_ABI,
 } from "@/lib/contracts/abis";
 import {
   CONTRACT_ADDRESSES,
@@ -80,6 +85,7 @@ import {
 } from "@/lib/projectMetadata";
 
 type PerspectiveRole = "CLIENT" | "FREELANCER";
+type EffectiveRole = PerspectiveRole | "OBSERVER";
 
 interface TimelineEvent {
   id: string;
@@ -218,14 +224,21 @@ export function ProjectWorkspaceClient({
     return Number.isSafeInteger(num) && num > 0 ? num : null;
   }, [projectIdParam]);
 
-  const { address: connectedAddress } = useAccount();
+  const { address: connectedAddress, isConnected, chainId } = useAccount();
+  const { switchChainAsync } = useSwitchChain();
 
-  // Demo perspective switcher (for preview mode or testing both roles)
+  // Client-hydrated timestamp to avoid SSR hydration mismatch
+  const [nowUnix, setNowUnix] = useState<number>(0);
+  useEffect(() => {
+    setNowUnix(Math.floor(Date.now() / 1000));
+  }, []);
+
+  // Demo perspective switcher (for preview mode only)
   const [perspective, setPerspective] = useState<PerspectiveRole>("CLIENT");
 
   // Local preview state
   const initialMockProject = useMemo<ProjectRecord | null>(() => {
-    if (parsedProjectId === null) return null;
+    if (IS_PROTOCOL_DEPLOYED || parsedProjectId === null) return null;
     const match = MOCK_PROJECTS.find((p) => p.projectId === parsedProjectId);
     return match ? structuredClone(match) : null;
   }, [parsedProjectId]);
@@ -243,8 +256,8 @@ export function ProjectWorkspaceClient({
   const [ratingsByMilestone, setRatingsByMilestone] = useState<
     Record<number, MilestoneRatingState>
   >((): Record<number, MilestoneRatingState> => {
-    // Seed realistic recorded rating on M0 of #104 in preview mode
-    if (parsedProjectId === 104) {
+    // Seed realistic recorded rating on M0 of #104 in preview mode only
+    if (!IS_PROTOCOL_DEPLOYED && parsedProjectId === 104) {
       return {
         0: { clientRatedScore: 98 },
       };
@@ -252,16 +265,27 @@ export function ProjectWorkspaceClient({
     return {};
   });
 
+  const [pendingRatingSubmission, setPendingRatingSubmission] = useState<{
+    milestoneIndex: number;
+    score: number;
+    role: PerspectiveRole;
+  } | null>(null);
+
   // Dynamic timeline events in preview mode
-  const [timelineEvents, setTimelineEvents] = useState<TimelineEvent[]>(() =>
-    initialMockProject ? buildInitialTimeline(initialMockProject) : []
+  const [previewTimelineEvents, setPreviewTimelineEvents] = useState<
+    TimelineEvent[]
+  >(() =>
+    !IS_PROTOCOL_DEPLOYED && initialMockProject
+      ? buildInitialTimeline(initialMockProject)
+      : []
   );
 
   useEffect(() => {
+    if (IS_PROTOCOL_DEPLOYED) return;
     if (initialMockProject) {
-      setTimelineEvents(buildInitialTimeline(initialMockProject));
+      setPreviewTimelineEvents(buildInitialTimeline(initialMockProject));
     } else {
-      setTimelineEvents([]);
+      setPreviewTimelineEvents([]);
     }
   }, [initialMockProject]);
 
@@ -330,6 +354,7 @@ export function ProjectWorkspaceClient({
     abi: PROJECT_MANAGER_ABI,
     functionName: "getProject",
     args: [projectIdBigInt],
+    chainId: aevumTestnet.id,
     query: { enabled: shouldReadOnChain },
   });
 
@@ -341,6 +366,7 @@ export function ProjectWorkspaceClient({
     abi: PROJECT_MANAGER_ABI,
     functionName: "getProjectMilestones",
     args: [projectIdBigInt],
+    chainId: aevumTestnet.id,
     query: { enabled: shouldReadOnChain },
   });
 
@@ -348,6 +374,7 @@ export function ProjectWorkspaceClient({
     address: CONTRACT_ADDRESSES.MilestoneEscrow,
     abi: MILESTONE_ESCROW_ABI,
     functionName: "feeBps",
+    chainId: aevumTestnet.id,
     query: { enabled: IS_PROTOCOL_DEPLOYED },
   });
 
@@ -355,6 +382,7 @@ export function ProjectWorkspaceClient({
     address: CONTRACT_ADDRESSES.DisputeResolution,
     abi: DISPUTE_RESOLUTION_ABI,
     functionName: "clientReviewPeriod",
+    chainId: aevumTestnet.id,
     query: { enabled: IS_PROTOCOL_DEPLOYED },
   });
 
@@ -362,8 +390,127 @@ export function ProjectWorkspaceClient({
     address: CONTRACT_ADDRESSES.DisputeResolution,
     abi: DISPUTE_RESOLUTION_ABI,
     functionName: "votingPeriod",
+    chainId: aevumTestnet.id,
     query: { enabled: IS_PROTOCOL_DEPLOYED },
   });
+
+  // Fetch real ERC-8004 Identity tokenURI + ReputationRegistry summary for Client & Freelancer
+  const liveClientAgentId =
+    IS_PROTOCOL_DEPLOYED &&
+    onChainProjectData &&
+    onChainProjectData.projectId > 0n
+      ? Number(onChainProjectData.clientAgentId)
+      : 0;
+  const liveFreelancerAgentId =
+    IS_PROTOCOL_DEPLOYED &&
+    onChainProjectData &&
+    onChainProjectData.projectId > 0n
+      ? Number(onChainProjectData.freelancerAgentId)
+      : 0;
+
+  const participantContracts = useMemo(() => {
+    if (!IS_PROTOCOL_DEPLOYED || liveClientAgentId <= 0) return [];
+    const calls: (
+      | {
+          address: `0x${string}`;
+          abi: typeof IDENTITY_REGISTRY_ABI;
+          functionName: "tokenURI";
+          args: readonly [bigint];
+          chainId: number;
+        }
+      | {
+          address: `0x${string}`;
+          abi: typeof REPUTATION_REGISTRY_ABI;
+          functionName: "getSummary";
+          args: readonly [bigint];
+          chainId: number;
+        }
+    )[] = [
+      {
+        address: CONTRACT_ADDRESSES.IdentityRegistry,
+        abi: IDENTITY_REGISTRY_ABI,
+        functionName: "tokenURI",
+        args: [BigInt(liveClientAgentId)],
+        chainId: aevumTestnet.id,
+      },
+      {
+        address: CONTRACT_ADDRESSES.ReputationRegistry,
+        abi: REPUTATION_REGISTRY_ABI,
+        functionName: "getSummary",
+        args: [BigInt(liveClientAgentId)],
+        chainId: aevumTestnet.id,
+      },
+    ];
+
+    if (liveFreelancerAgentId > 0) {
+      calls.push(
+        {
+          address: CONTRACT_ADDRESSES.IdentityRegistry,
+          abi: IDENTITY_REGISTRY_ABI,
+          functionName: "tokenURI",
+          args: [BigInt(liveFreelancerAgentId)],
+          chainId: aevumTestnet.id,
+        },
+        {
+          address: CONTRACT_ADDRESSES.ReputationRegistry,
+          abi: REPUTATION_REGISTRY_ABI,
+          functionName: "getSummary",
+          args: [BigInt(liveFreelancerAgentId)],
+          chainId: aevumTestnet.id,
+        }
+      );
+    }
+    return calls;
+  }, [liveClientAgentId, liveFreelancerAgentId]);
+
+  const { data: participantMetaData, refetch: refetchParticipantMeta } =
+    useReadContracts({
+      contracts: participantContracts,
+      query: {
+        enabled: IS_PROTOCOL_DEPLOYED && participantContracts.length > 0,
+      },
+    });
+
+  const liveParticipantMeta = useMemo(() => {
+    let clientName: string | undefined;
+    let clientTrustScore = 0;
+    let freelancerName: string | undefined;
+    let freelancerTrustScore = 0;
+
+    if (participantMetaData && liveClientAgentId > 0) {
+      const cUriItem = participantMetaData[0];
+      const cRepItem = participantMetaData[1];
+      if (cUriItem?.status === "success" && typeof cUriItem.result === "string") {
+        clientName = parseAgentCardUri(cUriItem.result)?.name;
+      }
+      if (cRepItem?.status === "success" && Array.isArray(cRepItem.result)) {
+        const [, avgRaw] = cRepItem.result as readonly [bigint, number];
+        clientTrustScore = Number(avgRaw);
+      }
+
+      if (liveFreelancerAgentId > 0) {
+        const fUriItem = participantMetaData[2];
+        const fRepItem = participantMetaData[3];
+        if (
+          fUriItem?.status === "success" &&
+          typeof fUriItem.result === "string"
+        ) {
+          freelancerName = parseAgentCardUri(fUriItem.result)?.name;
+        }
+        if (fRepItem?.status === "success" && Array.isArray(fRepItem.result)) {
+          const [, avgRaw] = fRepItem.result as readonly [bigint, number];
+          freelancerTrustScore = Number(avgRaw);
+        }
+      }
+    }
+
+    return {
+      clientName,
+      clientTrustScore,
+      freelancerName,
+      freelancerTrustScore,
+    };
+  }, [participantMetaData, liveClientAgentId, liveFreelancerAgentId]);
 
   /* ------------------------------------------------------------------------ */
   /* Live On-Chain Writes                                                     */
@@ -381,6 +528,7 @@ export function ProjectWorkspaceClient({
     isSuccess: isTxConfirmed,
   } = useWaitForTransactionReceipt({
     hash: pendingTxHash,
+    chainId: aevumTestnet.id,
   });
 
   const [pendingActionLabel, setPendingActionLabel] = useState<string | null>(
@@ -395,6 +543,19 @@ export function ProjectWorkspaceClient({
         tone: "teal",
         txHash: pendingTxHash,
       });
+      if (pendingRatingSubmission) {
+        const { milestoneIndex, score, role } = pendingRatingSubmission;
+        setRatingsByMilestone((prev) => ({
+          ...prev,
+          [milestoneIndex]: {
+            ...prev[milestoneIndex],
+            ...(role === "CLIENT"
+              ? { clientRatedScore: score }
+              : { freelancerRatedScore: score }),
+          },
+        }));
+        setPendingRatingSubmission(null);
+      }
       setSubmitModalMilestone(null);
       setApproveModalMilestone(null);
       setDisputeModalMilestone(null);
@@ -402,14 +563,17 @@ export function ProjectWorkspaceClient({
       setPendingActionLabel(null);
       void refetchProject();
       void refetchMilestones();
+      void refetchParticipantMeta();
       resetWrite();
     }
   }, [
     isTxConfirmed,
     pendingTxHash,
     pendingActionLabel,
+    pendingRatingSubmission,
     refetchProject,
     refetchMilestones,
+    refetchParticipantMeta,
     resetWrite,
   ]);
 
@@ -446,6 +610,7 @@ export function ProjectWorkspaceClient({
 
     const clientAgentId = Number(onChainProjectData.clientAgentId);
     const freelancerAgentId = Number(onChainProjectData.freelancerAgentId);
+    const status = toProjectStatusId(Number(onChainProjectData.status));
 
     return {
       projectId: Number(onChainProjectData.projectId),
@@ -455,23 +620,38 @@ export function ProjectWorkspaceClient({
         "Quantum-safe milestone escrow contract settled on QDay Aevum L2.",
       category: parsedBrief?.category ?? "Escrow",
       clientAgentId,
-      clientName: `Client Agent #${clientAgentId}`,
-      clientTrustScore: 94,
+      clientName:
+        liveParticipantMeta.clientName ?? `Client Agent #${clientAgentId}`,
+      clientTrustScore: liveParticipantMeta.clientTrustScore,
       clientAddress: onChainProjectData.client,
       freelancerAgentId,
       freelancerName:
-        freelancerAgentId > 0 ? `Freelancer Agent #${freelancerAgentId}` : undefined,
+        freelancerAgentId > 0
+          ? liveParticipantMeta.freelancerName ??
+            `Freelancer Agent #${freelancerAgentId}`
+          : undefined,
       freelancerAddress: onChainProjectData.freelancer,
-      isDirectHire:
-        freelancerAgentId > 0 && onChainProjectData.freelancer === zeroAddress,
-      status: toProjectStatusId(Number(onChainProjectData.status)),
+      isDirectHire: status === 0 && freelancerAgentId > 0,
+      status,
       totalBudget: onChainProjectData.totalBudget,
       settledCount: Number(onChainProjectData.settledCount),
       createdAt: Number(onChainProjectData.createdAt),
       metadataURI: onChainProjectData.metadataURI,
       milestones,
     };
-  }, [mockProject, onChainProjectData, onChainMilestonesData]);
+  }, [
+    mockProject,
+    onChainProjectData,
+    onChainMilestonesData,
+    liveParticipantMeta,
+  ]);
+
+  const timelineEvents = useMemo<TimelineEvent[]>(() => {
+    if (IS_PROTOCOL_DEPLOYED) {
+      return activeProject ? buildInitialTimeline(activeProject) : [];
+    }
+    return previewTimelineEvents;
+  }, [activeProject, previewTimelineEvents]);
 
   const effectiveFeeBps =
     IS_PROTOCOL_DEPLOYED && onChainFeeBps !== undefined
@@ -532,34 +712,56 @@ export function ProjectWorkspaceClient({
   }, [activeProject]);
 
   // Effective role check (on-chain checks connected wallet, preview uses perspective toggle)
-  const effectiveRole = useMemo<PerspectiveRole>(() => {
+  const effectiveRole = useMemo<EffectiveRole>(() => {
     if (!IS_PROTOCOL_DEPLOYED) {
       return perspective;
     }
     if (connectedAddress && activeProject) {
+      const lower = connectedAddress.toLowerCase();
       if (
-        connectedAddress.toLowerCase() ===
-        activeProject.freelancerAddress.toLowerCase()
+        activeProject.freelancerAddress !== zeroAddress &&
+        lower === activeProject.freelancerAddress.toLowerCase()
       ) {
         return "FREELANCER";
       }
-      if (
-        connectedAddress.toLowerCase() ===
-        activeProject.clientAddress.toLowerCase()
-      ) {
+      if (lower === activeProject.clientAddress.toLowerCase()) {
         return "CLIENT";
       }
     }
-    return perspective;
+    return "OBSERVER";
   }, [perspective, connectedAddress, activeProject]);
 
   const isBusy = isWritePending || isConfirmingTx;
+
+  async function ensureAevumNetwork(actionDescription: string): Promise<boolean> {
+    if (!isConnected) {
+      pushToast({
+        title: "Wallet Not Connected",
+        description: `Connect your wallet to QDay Aevum Testnet to ${actionDescription}.`,
+        tone: "rose",
+      });
+      return false;
+    }
+    if (chainId !== aevumTestnet.id) {
+      try {
+        await switchChainAsync({ chainId: aevumTestnet.id });
+      } catch {
+        pushToast({
+          title: "Wrong Network",
+          description: `Switch your wallet to QDay Aevum Testnet (Chain ID ${aevumTestnet.id}) to ${actionDescription}.`,
+          tone: "rose",
+        });
+        return false;
+      }
+    }
+    return true;
+  }
 
   /* ------------------------------------------------------------------------ */
   /* Action Handlers (Live Contract OR Interactive Preview Mode)              */
   /* ------------------------------------------------------------------------ */
 
-  function handleSubmitDeliverable(
+  async function handleSubmitDeliverable(
     milestoneIndex: number,
     deliverableURI: string,
     deliverableHash: `0x${string}`
@@ -567,6 +769,7 @@ export function ProjectWorkspaceClient({
     if (!activeProject) return;
 
     if (IS_PROTOCOL_DEPLOYED) {
+      if (!(await ensureAevumNetwork("submit this deliverable"))) return;
       setPendingActionLabel(`M${milestoneIndex} Deliverable Submitted`);
       writeContract(
         {
@@ -618,7 +821,7 @@ export function ProjectWorkspaceClient({
     const target = activeProject.milestones.find(
       (m) => m.index === milestoneIndex
     );
-    setTimelineEvents((prev) => [
+    setPreviewTimelineEvents((prev) => [
       {
         id: `preview-submit-${milestoneIndex}-${nowSec}`,
         label: `M${milestoneIndex} Deliverable Submitted`,
@@ -636,10 +839,13 @@ export function ProjectWorkspaceClient({
     });
   }
 
-  function handleApproveMilestone(milestoneIndex: number) {
+  async function handleApproveMilestone(milestoneIndex: number) {
     if (!activeProject) return;
 
     if (IS_PROTOCOL_DEPLOYED) {
+      if (!(await ensureAevumNetwork("approve and release this milestone"))) {
+        return;
+      }
       setPendingActionLabel(`M${milestoneIndex} Approved & Released`);
       writeContract(
         {
@@ -688,7 +894,7 @@ export function ProjectWorkspaceClient({
     if (target) {
       const fee = (target.amount * BigInt(effectiveFeeBps)) / 10_000n;
       const payout = target.amount - fee;
-      setTimelineEvents((prev) => [
+      setPreviewTimelineEvents((prev) => [
         {
           id: `preview-approve-${milestoneIndex}-${nowSec}`,
           label: `M${milestoneIndex} Approved & Released`,
@@ -708,7 +914,7 @@ export function ProjectWorkspaceClient({
     setApproveModalMilestone(null);
   }
 
-  function handleOpenDispute(
+  async function handleOpenDispute(
     milestoneIndex: number,
     evidenceHash: `0x${string}`,
     evidenceURI: string
@@ -716,6 +922,7 @@ export function ProjectWorkspaceClient({
     if (!activeProject) return;
 
     if (IS_PROTOCOL_DEPLOYED) {
+      if (!(await ensureAevumNetwork("open an AI arbitration dispute"))) return;
       setPendingActionLabel(`M${milestoneIndex} Escalated to AI Arbiters`);
       writeContract(
         {
@@ -755,7 +962,7 @@ export function ProjectWorkspaceClient({
       };
     });
 
-    setTimelineEvents((prev) => [
+    setPreviewTimelineEvents((prev) => [
       {
         id: `preview-dispute-${milestoneIndex}-${nowSec}`,
         label: `M${milestoneIndex} Escalated to AI Arbiters`,
@@ -774,16 +981,22 @@ export function ProjectWorkspaceClient({
     });
   }
 
-  function handleRateCounterparty(
+  async function handleRateCounterparty(
     milestoneIndex: number,
     score: number,
     commentURI: string,
     commentHash: `0x${string}`
   ) {
-    if (!activeProject) return;
+    if (!activeProject || effectiveRole === "OBSERVER") return;
 
     if (IS_PROTOCOL_DEPLOYED) {
+      if (!(await ensureAevumNetwork("record this ERC-8004 rating"))) return;
       setPendingActionLabel(`ERC-8004 Rating Recorded (${score}/100)`);
+      setPendingRatingSubmission({
+        milestoneIndex,
+        score,
+        role: effectiveRole,
+      });
       writeContract(
         {
           address: CONTRACT_ADDRESSES.ProjectManager,
@@ -801,6 +1014,7 @@ export function ProjectWorkspaceClient({
         {
           onError: (err) => {
             setPendingActionLabel(null);
+            setPendingRatingSubmission(null);
             pushToast({
               title: "Rating Transaction Failed",
               description: err.message.slice(0, 140),
@@ -828,7 +1042,7 @@ export function ProjectWorkspaceClient({
         ? `Freelancer #${activeProject.freelancerAgentId}`
         : `Client #${activeProject.clientAgentId}`;
 
-    setTimelineEvents((prev) => [
+    setPreviewTimelineEvents((prev) => [
       {
         id: `preview-rate-${milestoneIndex}-${effectiveRole}-${nowSec}`,
         label: `ERC-8004 Rating Recorded (${score}/100)`,
@@ -949,13 +1163,14 @@ export function ProjectWorkspaceClient({
     activeProject.freelancerAgentId > 0 ? activeProject.freelancerAgentId : 2;
   const effectiveFreelancerName =
     activeProject.freelancerName ?? `Freelancer #${effectiveFreelancerId}`;
-
-  const nowUnix = Math.floor(Date.now() / 1000);
+  const freelancerTrustScore = IS_PROTOCOL_DEPLOYED
+    ? liveParticipantMeta.freelancerTrustScore
+    : 97;
 
   return (
     <div className="mx-auto max-w-7xl px-4 pb-20 pt-6 sm:px-6 lg:px-8">
       {/* ================================================================== */}
-      {/* Top Breadcrumb + Demo Perspective Switcher Row                     */}
+      {/* Top Breadcrumb + Connected Role / Preview Switcher Row             */}
       {/* ================================================================== */}
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <nav
@@ -975,55 +1190,74 @@ export function ProjectWorkspaceClient({
           <span className="text-slate-300">Workspace</span>
         </nav>
 
-        {/* Perspective Switcher (Preview Mode or interactive role testing) */}
+        {/* Live Mode: Read-only Connected Role Badge | Preview Mode: Perspective Switcher */}
         <div className="flex items-center gap-2.5">
-          {!IS_PROTOCOL_DEPLOYED && (
-            <span className="hidden items-center gap-1.5 rounded-full border border-ice/25 bg-ice/10 px-2.5 py-1 font-mono text-[10px] font-medium text-ice-400 sm:inline-flex">
-              <Sparkles className="h-3 w-3" />
-              Interactive Preview
+          {IS_PROTOCOL_DEPLOYED ? (
+            <span
+              className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 font-mono text-[11px] font-semibold ${
+                effectiveRole === "CLIENT"
+                  ? "border-copper/40 bg-copper/10 text-copper-400"
+                  : effectiveRole === "FREELANCER"
+                    ? "border-ice/40 bg-ice/10 text-ice-400"
+                    : "border-hairline bg-surface text-slate-400"
+              }`}
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-current" />
+              {effectiveRole === "CLIENT"
+                ? `Connected as Client (#${activeProject.clientAgentId})`
+                : effectiveRole === "FREELANCER"
+                  ? `Connected as Freelancer (#${activeProject.freelancerAgentId})`
+                  : "Observer Mode"}
             </span>
+          ) : (
+            <>
+              <span className="hidden items-center gap-1.5 rounded-full border border-ice/25 bg-ice/10 px-2.5 py-1 font-mono text-[10px] font-medium text-ice-400 sm:inline-flex">
+                <Sparkles className="h-3 w-3" />
+                Interactive Preview
+              </span>
+              <div className="inline-flex items-center rounded-xl border border-hairline bg-surface p-1">
+                {(
+                  [
+                    {
+                      id: "CLIENT" as const,
+                      label: `Viewing as: Client (#${activeProject.clientAgentId})`,
+                    },
+                    {
+                      id: "FREELANCER" as const,
+                      label: `Freelancer (#${effectiveFreelancerId})`,
+                    },
+                  ] as const
+                ).map((tab) => {
+                  const active = effectiveRole === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setPerspective(tab.id)}
+                      className={`relative rounded-lg px-3 py-1.5 font-mono text-[11px] font-medium transition-colors ${
+                        active
+                          ? "text-slate-50"
+                          : "text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="workspace-perspective-pill"
+                          transition={{
+                            type: "spring",
+                            stiffness: 420,
+                            damping: 32,
+                          }}
+                          className="absolute inset-0 rounded-lg border border-copper/40 bg-elevated shadow-[0_0_16px_rgba(234,122,61,0.16)]"
+                        />
+                      )}
+                      <span className="relative z-10">{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
           )}
-          <div className="inline-flex items-center rounded-xl border border-hairline bg-surface p-1">
-            {(
-              [
-                {
-                  id: "CLIENT" as const,
-                  label: `Viewing as: Client (#${activeProject.clientAgentId})`,
-                },
-                {
-                  id: "FREELANCER" as const,
-                  label: `Freelancer (#${effectiveFreelancerId})`,
-                },
-              ] as const
-            ).map((tab) => {
-              const active = effectiveRole === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setPerspective(tab.id)}
-                  className={`relative rounded-lg px-3 py-1.5 font-mono text-[11px] font-medium transition-colors ${
-                    active
-                      ? "text-slate-50"
-                      : "text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="workspace-perspective-pill"
-                      transition={{
-                        type: "spring",
-                        stiffness: 420,
-                        damping: 32,
-                      }}
-                      className="absolute inset-0 rounded-lg border border-copper/40 bg-elevated shadow-[0_0_16px_rgba(234,122,61,0.16)]"
-                    />
-                  )}
-                  <span className="relative z-10">{tab.label}</span>
-                </button>
-              );
-            })}
-          </div>
         </div>
       </div>
 
@@ -1165,7 +1399,7 @@ export function ProjectWorkspaceClient({
                             Freelancer #{activeProject.freelancerAgentId}
                           </span>
                           <span className="rounded border border-ice/30 bg-ice/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-ice-400">
-                            ★ 97/100
+                            ★ {freelancerTrustScore}/100
                           </span>
                         </div>
                         <p className="truncate text-xs font-semibold text-slate-100">
@@ -1358,12 +1592,15 @@ export function ProjectWorkspaceClient({
               const payoutAmount = m.amount - feeAmount;
               const hasDeliverableHash =
                 Boolean(m.deliverableHash) && m.deliverableHash !== ZERO_BYTES32;
-              const isOverdue = m.dueDate > 0 && nowUnix > m.dueDate;
+              const isOverdue =
+                nowUnix > 0 && m.dueDate > 0 && nowUnix > m.dueDate;
               const ratingRecord = ratingsByMilestone[m.index];
               const currentUserAlreadyRated =
                 effectiveRole === "CLIENT"
                   ? ratingRecord?.clientRatedScore !== undefined
-                  : ratingRecord?.freelancerRatedScore !== undefined;
+                  : effectiveRole === "FREELANCER"
+                    ? ratingRecord?.freelancerRatedScore !== undefined
+                    : true;
 
               const leftBorderAccent =
                 m.status === 2 || m.status === 4
@@ -1570,30 +1807,32 @@ export function ProjectWorkspaceClient({
                           )}
                         </div>
 
-                        <button
-                          type="button"
-                          disabled={currentUserAlreadyRated || isBusy}
-                          onClick={() => setRateModalMilestone(m)}
-                          className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-mono text-[11px] font-semibold transition-colors ${
-                            currentUserAlreadyRated
-                              ? "cursor-default border-teal-500/30 bg-teal-500/10 text-teal-400"
-                              : "border-copper/40 bg-copper/10 text-copper-400 hover:bg-copper/20"
-                          }`}
-                        >
-                          {currentUserAlreadyRated ? (
-                            <>
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              Rated
-                            </>
-                          ) : (
-                            <>
-                              <Star className="h-3.5 w-3.5" />
-                              {effectiveRole === "CLIENT"
-                                ? "Rate Freelancer"
-                                : "Rate Client"}
-                            </>
-                          )}
-                        </button>
+                        {effectiveRole !== "OBSERVER" && (
+                          <button
+                            type="button"
+                            disabled={currentUserAlreadyRated || isBusy}
+                            onClick={() => setRateModalMilestone(m)}
+                            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-mono text-[11px] font-semibold transition-colors ${
+                              currentUserAlreadyRated
+                                ? "cursor-default border-teal-500/30 bg-teal-500/10 text-teal-400"
+                                : "border-copper/40 bg-copper/10 text-copper-400 hover:bg-copper/20"
+                            }`}
+                          >
+                            {currentUserAlreadyRated ? (
+                              <>
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                Rated
+                              </>
+                            ) : (
+                              <>
+                                <Star className="h-3.5 w-3.5" />
+                                {effectiveRole === "CLIENT"
+                                  ? "Rate Freelancer"
+                                  : "Rate Client"}
+                              </>
+                            )}
+                          </button>
+                        )}
                       </div>
                     </div>
                   )}
@@ -1705,7 +1944,7 @@ export function ProjectWorkspaceClient({
                             {feePercentLabel}%)
                           </p>
                         </div>
-                      ) : (
+                      ) : effectiveRole === "FREELANCER" ? (
                         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-hairline bg-elevated/50 px-3.5 py-2.5">
                           <span className="inline-flex items-center gap-2 text-xs text-slate-300">
                             <Clock className="h-3.5 w-3.5 text-copper-400" />
@@ -1722,6 +1961,15 @@ export function ProjectWorkspaceClient({
                             <Scale className="h-3 w-3" />
                             Open AI Dispute (After Review Window)
                           </button>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-hairline bg-elevated/50 px-3.5 py-2.5">
+                          <span className="inline-flex items-center gap-2 text-xs text-slate-300">
+                            <Clock className="h-3.5 w-3.5 text-copper-400" />
+                            Awaiting Client review (
+                            {formatDurationSeconds(reviewPeriodSec)} review
+                            window)
+                          </span>
                         </div>
                       )}
                     </div>

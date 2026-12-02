@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type MouseEvent } from "react";
+import { useMemo, useState, type MouseEvent } from "react";
 import Link from "next/link";
 import {
   AnimatePresence,
@@ -22,14 +22,28 @@ import {
   Shield,
   ShieldCheck,
   Sparkles,
+  Wallet,
 } from "lucide-react";
-import { useReadContract } from "wagmi";
+import type { Address } from "viem";
+import {
+  useAccount,
+  useBlockNumber,
+  useReadContract,
+  useReadContracts,
+} from "wagmi";
 import { AnimatedNumber } from "@/components/motion/AnimatedNumber";
+import {
+  AGENT_ROLE_LABELS,
+  parseAgentCardUri,
+  toAgentRoleId,
+} from "@/lib/agentCard";
 import { aevumTestnet } from "@/lib/chains";
 import {
+  DISPUTE_RESOLUTION_ABI,
   IDENTITY_REGISTRY_ABI,
   MILESTONE_ESCROW_ABI,
   PROJECT_MANAGER_ABI,
+  REPUTATION_REGISTRY_ABI,
 } from "@/lib/contracts/abis";
 import {
   CONTRACT_ADDRESSES,
@@ -46,12 +60,93 @@ import {
   MOCK_KPI_SNAPSHOT,
   MOCK_PASSPORTS,
   MOCK_PROJECTS,
+  type ArbitrationFeedEvent,
+  type DashboardPassport,
   type DashboardProject,
   type MilestoneSegmentState,
   type ProjectStatus,
 } from "@/lib/mockDashboardData";
+import { parseProjectBriefUri } from "@/lib/projectMetadata";
 
 type FilterTab = "ALL" | "ACTIVE" | "DISPUTED" | "COMPLETED";
+
+interface DashboardProjectRow extends DashboardProject {
+  projectId: number;
+}
+
+interface ArbitrationFeedRow extends ArbitrationFeedEvent {
+  href?: string;
+}
+
+interface RawOnChainProject {
+  projectId: bigint;
+  clientAgentId: bigint;
+  freelancerAgentId: bigint;
+  client: Address;
+  status: number;
+  milestoneCount: number;
+  settledCount: number;
+  createdAt: bigint;
+  freelancer: Address;
+  totalBudget: bigint;
+  metadataURI: string;
+}
+
+interface RawOnChainMilestone {
+  amount: bigint;
+  dueDate: bigint;
+  submittedAt: bigint;
+  status: number;
+  deliverableHash: `0x${string}`;
+  descriptionURI: string;
+  deliverableURI: string;
+}
+
+interface RawOnChainAgentInfo {
+  role: number;
+  active: boolean;
+  registeredAt: bigint;
+}
+
+interface RawOnChainDispute {
+  disputeId: bigint;
+  projectId: bigint;
+  milestoneIndex: bigint;
+  openedBy: `0x${string}`;
+  status: number;
+  releaseVotes: number;
+  refundVotes: number;
+  createdAt: bigint;
+  votingDeadline: bigint;
+  evidenceHash: `0x${string}`;
+  evidenceURI: string;
+  arbiters: readonly [bigint, bigint, bigint];
+  validationRequestIds: readonly [`0x${string}`, `0x${string}`, `0x${string}`];
+}
+
+const MAX_RECENT_PROJECTS = 10;
+const MAX_PASSPORT_SCAN = 50;
+const MAX_RECENT_DISPUTES = 3;
+const PROJECT_ICONS: readonly DashboardProject["icon"][] = [
+  "shield",
+  "cpu",
+  "layout",
+  "database",
+];
+
+function parseMockProjectId(code: string): number {
+  const match = code.match(/\d+/);
+  return match ? Number(match[0]) : 0;
+}
+
+function formatDisputeTimestamp(unixSeconds: number): string {
+  if (!unixSeconds) return "On-chain";
+  const date = new Date(unixSeconds * 1000);
+  return date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+  });
+}
 
 const FILTER_TABS: readonly { id: FilterTab; label: string }[] = [
   { id: "ALL", label: "All" },
@@ -167,6 +262,7 @@ function MilestoneSegmentBar({
 }
 
 export function DashboardClient() {
+  const { address: connectedAddress, isConnected } = useAccount();
   const [activeFilter, setActiveFilter] = useState<FilterTab>("ALL");
 
   // Cursor-tracking radial spotlight for Hero Card
@@ -180,7 +276,15 @@ export function DashboardClient() {
     mouseY.set(event.clientY - rect.top);
   }
 
-  // Live on-chain protocol reads when contracts are deployed
+  /* ------------------------------------------------------------------------ */
+  /* Live On-Chain Protocol Reads (enabled when IS_PROTOCOL_DEPLOYED)         */
+  /* ------------------------------------------------------------------------ */
+
+  const { data: liveBlockNumber } = useBlockNumber({
+    chainId: aevumTestnet.id,
+    query: { enabled: IS_PROTOCOL_DEPLOYED },
+  });
+
   const { data: liveTotalProjects } = useReadContract({
     address: CONTRACT_ADDRESSES.ProjectManager,
     abi: PROJECT_MANAGER_ABI,
@@ -205,25 +309,424 @@ export function DashboardClient() {
     query: { enabled: IS_PROTOCOL_DEPLOYED },
   });
 
-  const activeProjectsValue =
-    IS_PROTOCOL_DEPLOYED && typeof liveTotalProjects === "bigint"
-      ? Number(liveTotalProjects)
-      : MOCK_KPI_SNAPSHOT.activeProjects;
+  // Up to 10 most recent projects (descending)
+  const liveProjectIds = useMemo<number[]>(() => {
+    if (!IS_PROTOCOL_DEPLOYED || typeof liveTotalProjects !== "bigint") {
+      return [];
+    }
+    const total = Number(liveTotalProjects);
+    if (total <= 0) return [];
+    const count = Math.min(total, MAX_RECENT_PROJECTS);
+    return Array.from({ length: count }, (_, idx) => total - idx);
+  }, [liveTotalProjects]);
 
-  const activeArbitersValue =
-    IS_PROTOCOL_DEPLOYED && typeof liveActiveArbiters === "bigint"
-      ? Number(liveActiveArbiters)
-      : MOCK_KPI_SNAPSHOT.activeArbiters;
+  const projectContracts = useMemo(() => {
+    if (!IS_PROTOCOL_DEPLOYED || liveProjectIds.length === 0) return [];
+    return liveProjectIds.flatMap((id) => {
+      const pid = BigInt(id);
+      return [
+        {
+          address: CONTRACT_ADDRESSES.ProjectManager,
+          abi: PROJECT_MANAGER_ABI,
+          functionName: "getProject" as const,
+          args: [pid] as const,
+          chainId: aevumTestnet.id,
+        },
+        {
+          address: CONTRACT_ADDRESSES.ProjectManager,
+          abi: PROJECT_MANAGER_ABI,
+          functionName: "getProjectMilestones" as const,
+          args: [pid] as const,
+          chainId: aevumTestnet.id,
+        },
+      ];
+    });
+  }, [liveProjectIds]);
 
-  const feePercentValue =
-    IS_PROTOCOL_DEPLOYED && typeof liveFeeBps === "bigint"
-      ? Number(liveFeeBps) / 100
-      : MOCK_KPI_SNAPSHOT.feePercent;
-
-  const filteredProjects = MOCK_PROJECTS.filter((project) => {
-    if (activeFilter === "ALL") return true;
-    return project.status === activeFilter;
+  const { data: liveProjectResults } = useReadContracts({
+    contracts: projectContracts,
+    query: {
+      enabled: IS_PROTOCOL_DEPLOYED && projectContracts.length > 0,
+    },
   });
+
+  const {
+    liveProjects,
+    liveTotalValueEscrowedUsd,
+    liveActiveProjectsCount,
+    liveLockedMilestonesCount,
+  } = useMemo(() => {
+    if (
+      !IS_PROTOCOL_DEPLOYED ||
+      !liveProjectResults ||
+      liveProjectIds.length === 0
+    ) {
+      return {
+        liveProjects: [] as DashboardProjectRow[],
+        liveTotalValueEscrowedUsd: 0,
+        liveActiveProjectsCount: 0,
+        liveLockedMilestonesCount: 0,
+      };
+    }
+
+    const parsed: DashboardProjectRow[] = [];
+    let lockedTUSD8 = 0n;
+    let activeCount = 0;
+    let lockedMilestones = 0;
+
+    for (let i = 0; i < liveProjectIds.length; i += 1) {
+      const base = i * 2;
+      const projItem = liveProjectResults[base];
+      const msItem = liveProjectResults[base + 1];
+      if (projItem?.status !== "success") continue;
+
+      const rawProj = projItem.result as unknown as RawOnChainProject;
+      const rawMilestones =
+        msItem?.status === "success" && Array.isArray(msItem.result)
+          ? (msItem.result as unknown as readonly RawOnChainMilestone[])
+          : [];
+
+      const rawStatus = Number(rawProj.status);
+      const isCancelled = rawStatus === 3;
+
+      if (!isCancelled) {
+        if (rawStatus === 0 || rawStatus === 1) {
+          activeCount += 1;
+        }
+        for (const ms of rawMilestones) {
+          const msStatus = Number(ms.status);
+          // Pending (0), Submitted (1), Disputed (3) remain locked in escrow
+          if (msStatus === 0 || msStatus === 1 || msStatus === 3) {
+            lockedTUSD8 += ms.amount;
+            lockedMilestones += 1;
+          }
+        }
+      }
+
+      if (isCancelled) {
+        continue;
+      }
+
+      const projectId = Number(rawProj.projectId);
+      const hasDisputed = rawMilestones.some((m) => Number(m.status) === 3);
+      const status: ProjectStatus =
+        rawStatus === 2
+          ? "COMPLETED"
+          : hasDisputed
+          ? "DISPUTED"
+          : rawStatus === 0
+          ? "OPEN"
+          : "ACTIVE";
+
+      const segments: MilestoneSegmentState[] = rawMilestones.map((m) => {
+        const msStatus = Number(m.status);
+        if (msStatus === 2 || msStatus === 4) return "approved";
+        if (msStatus === 3 || msStatus === 5) return "disputed";
+        return "locked";
+      });
+
+      const completedCount = rawMilestones.filter((m) => {
+        const msStatus = Number(m.status);
+        return msStatus === 2 || msStatus === 4;
+      }).length;
+
+      const decodedBrief = parseProjectBriefUri(rawProj.metadataURI);
+
+      parsed.push({
+        projectId,
+        id: `#TRL-${String(projectId).padStart(3, "0")}`,
+        title: decodedBrief?.title ?? `Escrow Project #TRL-${projectId}`,
+        clientAddress: rawProj.client,
+        budgetTUSD8: rawProj.totalBudget,
+        status,
+        milestones: segments,
+        completedCount,
+        totalCount: rawMilestones.length || Number(rawProj.milestoneCount),
+        icon: PROJECT_ICONS[projectId % PROJECT_ICONS.length],
+      });
+    }
+
+    return {
+      liveProjects: parsed,
+      liveTotalValueEscrowedUsd: Number(lockedTUSD8) / 1e6,
+      liveActiveProjectsCount: activeCount,
+      liveLockedMilestonesCount: lockedMilestones,
+    };
+  }, [liveProjectIds, liveProjectResults]);
+
+  // Connected user's live ERC-8004 passports
+  const { data: liveTotalAgentsRaw } = useReadContract({
+    address: CONTRACT_ADDRESSES.IdentityRegistry,
+    abi: IDENTITY_REGISTRY_ABI,
+    functionName: "totalAgents",
+    chainId: aevumTestnet.id,
+    query: { enabled: IS_PROTOCOL_DEPLOYED && isConnected },
+  });
+
+  const liveAgentIds = useMemo<number[]>(() => {
+    if (
+      !IS_PROTOCOL_DEPLOYED ||
+      !isConnected ||
+      typeof liveTotalAgentsRaw !== "bigint"
+    ) {
+      return [];
+    }
+    const count = Math.min(Number(liveTotalAgentsRaw), MAX_PASSPORT_SCAN);
+    return Array.from({ length: count }, (_, idx) => idx + 1);
+  }, [isConnected, liveTotalAgentsRaw]);
+
+  const passportContracts = useMemo(() => {
+    if (!IS_PROTOCOL_DEPLOYED || !isConnected || liveAgentIds.length === 0) {
+      return [];
+    }
+    return liveAgentIds.flatMap((id) => {
+      const tokenId = BigInt(id);
+      return [
+        {
+          address: CONTRACT_ADDRESSES.IdentityRegistry,
+          abi: IDENTITY_REGISTRY_ABI,
+          functionName: "ownerOf" as const,
+          args: [tokenId] as const,
+          chainId: aevumTestnet.id,
+        },
+        {
+          address: CONTRACT_ADDRESSES.IdentityRegistry,
+          abi: IDENTITY_REGISTRY_ABI,
+          functionName: "getAgentInfo" as const,
+          args: [tokenId] as const,
+          chainId: aevumTestnet.id,
+        },
+        {
+          address: CONTRACT_ADDRESSES.IdentityRegistry,
+          abi: IDENTITY_REGISTRY_ABI,
+          functionName: "tokenURI" as const,
+          args: [tokenId] as const,
+          chainId: aevumTestnet.id,
+        },
+        {
+          address: CONTRACT_ADDRESSES.ReputationRegistry,
+          abi: REPUTATION_REGISTRY_ABI,
+          functionName: "getSummary" as const,
+          args: [tokenId] as const,
+          chainId: aevumTestnet.id,
+        },
+      ];
+    });
+  }, [isConnected, liveAgentIds]);
+
+  const { data: livePassportResults } = useReadContracts({
+    contracts: passportContracts,
+    query: {
+      enabled:
+        IS_PROTOCOL_DEPLOYED && isConnected && passportContracts.length > 0,
+    },
+  });
+
+  const liveUserPassports = useMemo<DashboardPassport[]>(() => {
+    if (
+      !IS_PROTOCOL_DEPLOYED ||
+      !isConnected ||
+      !connectedAddress ||
+      !livePassportResults ||
+      liveAgentIds.length === 0
+    ) {
+      return [];
+    }
+
+    const lowerAddr = connectedAddress.toLowerCase();
+    const owned: DashboardPassport[] = [];
+
+    for (let i = 0; i < liveAgentIds.length; i += 1) {
+      const agentId = liveAgentIds[i];
+      const base = i * 4;
+      const ownerItem = livePassportResults[base];
+      const infoItem = livePassportResults[base + 1];
+      const uriItem = livePassportResults[base + 2];
+      const repItem = livePassportResults[base + 3];
+
+      if (
+        ownerItem?.status !== "success" ||
+        infoItem?.status !== "success" ||
+        typeof ownerItem.result !== "string"
+      ) {
+        continue;
+      }
+
+      if (ownerItem.result.toLowerCase() !== lowerAddr) continue;
+
+      const info = infoItem.result as unknown as RawOnChainAgentInfo;
+      const roleId = toAgentRoleId(Number(info.role));
+      const roleLabel = AGENT_ROLE_LABELS[roleId];
+      const uri = uriItem?.status === "success" ? String(uriItem.result) : "";
+      const decoded = parseAgentCardUri(uri);
+
+      let trustScore = 0;
+      if (repItem?.status === "success" && Array.isArray(repItem.result)) {
+        const [, avgRaw] = repItem.result as readonly [bigint, number];
+        trustScore = Number(avgRaw);
+      }
+
+      const roleEnum: DashboardPassport["role"] =
+        roleId === 2 ? "ARBITER" : roleId === 1 ? "FREELANCER" : "CLIENT";
+      const isActiveArbiter = roleId === 2 && Boolean(info.active);
+      const badge =
+        roleId === 2
+          ? info.active
+            ? "ACTIVE ARBITER"
+            : "PAUSED ARBITER"
+          : roleId === 1
+          ? "VERIFIED FREELANCER"
+          : "VERIFIED CLIENT";
+
+      owned.push({
+        tokenId: agentId,
+        label: decoded?.name ?? `${roleLabel} Passport #${agentId}`,
+        role: roleEnum,
+        badge,
+        trustScore,
+        isActiveArbiter,
+        metadataUri: uri,
+      });
+    }
+
+    return owned;
+  }, [connectedAddress, isConnected, liveAgentIds, livePassportResults]);
+
+  // Live Arbitration Feed from DisputeResolution
+  const { data: liveTotalDisputes } = useReadContract({
+    address: CONTRACT_ADDRESSES.DisputeResolution,
+    abi: DISPUTE_RESOLUTION_ABI,
+    functionName: "totalDisputes",
+    chainId: aevumTestnet.id,
+    query: { enabled: IS_PROTOCOL_DEPLOYED },
+  });
+
+  const liveDisputeIds = useMemo<number[]>(() => {
+    if (!IS_PROTOCOL_DEPLOYED || typeof liveTotalDisputes !== "bigint") {
+      return [];
+    }
+    const total = Number(liveTotalDisputes);
+    if (total <= 0) return [];
+    const count = Math.min(total, MAX_RECENT_DISPUTES);
+    return Array.from({ length: count }, (_, idx) => total - idx);
+  }, [liveTotalDisputes]);
+
+  const { data: liveDisputeResults } = useReadContracts({
+    contracts: liveDisputeIds.map((id) => ({
+      address: CONTRACT_ADDRESSES.DisputeResolution,
+      abi: DISPUTE_RESOLUTION_ABI,
+      functionName: "getDispute" as const,
+      args: [BigInt(id)] as const,
+      chainId: aevumTestnet.id,
+    })),
+    query: {
+      enabled: IS_PROTOCOL_DEPLOYED && liveDisputeIds.length > 0,
+    },
+  });
+
+  const liveArbitrationFeed = useMemo<ArbitrationFeedRow[]>(() => {
+    if (
+      !IS_PROTOCOL_DEPLOYED ||
+      !liveDisputeResults ||
+      liveDisputeIds.length === 0
+    ) {
+      return [];
+    }
+
+    const items: ArbitrationFeedRow[] = [];
+    for (let i = 0; i < liveDisputeIds.length; i += 1) {
+      const res = liveDisputeResults[i];
+      if (res?.status !== "success" || !res.result) continue;
+      const d = res.result as unknown as RawOnChainDispute;
+      const disputeId = Number(d.disputeId);
+      const projectId = Number(d.projectId);
+      const msIdx = Number(d.milestoneIndex);
+      const status = Number(d.status);
+
+      const type: ArbitrationFeedEvent["type"] =
+        status === 1 ? "approved" : status === 2 ? "validated" : "disputed";
+
+      const title =
+        status === 1
+          ? `Dispute #${disputeId} Resolved — Release`
+          : status === 2
+          ? `Dispute #${disputeId} Resolved — Refund`
+          : `Dispute #${disputeId} Opened`;
+
+      const detail =
+        status === 0
+          ? `3 AI Arbiters assigned for #TRL-${String(projectId).padStart(3, "0")} Milestone #${msIdx + 1} (${Number(d.releaseVotes)} release / ${Number(d.refundVotes)} refund)`
+          : `2-of-3 quorum finalized for #TRL-${String(projectId).padStart(3, "0")} Milestone #${msIdx + 1}`;
+
+      items.push({
+        id: `live-dsp-${disputeId}`,
+        type,
+        title,
+        detail,
+        timestamp: formatDisputeTimestamp(Number(d.createdAt)),
+        txHash: "",
+        href: "/disputes",
+      });
+    }
+    return items;
+  }, [liveDisputeIds, liveDisputeResults]);
+
+  /* ------------------------------------------------------------------------ */
+  /* Unified KPI & Display Collections (Mock strictly behind !IS_DEPLOYED)    */
+  /* ------------------------------------------------------------------------ */
+
+  const totalValueEscrowedUsd = IS_PROTOCOL_DEPLOYED
+    ? liveTotalValueEscrowedUsd
+    : MOCK_KPI_SNAPSHOT.totalValueEscrowedUsd;
+
+  const tvlSublabel = IS_PROTOCOL_DEPLOYED
+    ? "Live QDay Aevum L2 escrow TVL"
+    : MOCK_KPI_SNAPSHOT.tvlDeltaLabel;
+
+  const activeProjectsValue = IS_PROTOCOL_DEPLOYED
+    ? liveActiveProjectsCount
+    : MOCK_KPI_SNAPSHOT.activeProjects;
+
+  const lockedMilestonesCount = IS_PROTOCOL_DEPLOYED
+    ? liveLockedMilestonesCount
+    : MOCK_KPI_SNAPSHOT.lockedMilestonesCount;
+
+  const activeArbitersValue = IS_PROTOCOL_DEPLOYED
+    ? typeof liveActiveArbiters === "bigint"
+      ? Number(liveActiveArbiters)
+      : 0
+    : MOCK_KPI_SNAPSHOT.activeArbiters;
+
+  const feePercentValue = IS_PROTOCOL_DEPLOYED
+    ? typeof liveFeeBps === "number" || typeof liveFeeBps === "bigint"
+      ? Number(liveFeeBps) / 100
+      : 0
+    : MOCK_KPI_SNAPSHOT.feePercent;
+
+  const allProjects: DashboardProjectRow[] = useMemo(() => {
+    if (IS_PROTOCOL_DEPLOYED) {
+      return liveProjects;
+    }
+    return MOCK_PROJECTS.map((project) => ({
+      ...project,
+      projectId: parseMockProjectId(project.id),
+    }));
+  }, [liveProjects]);
+
+  const filteredProjects = useMemo(() => {
+    return allProjects.filter((project) => {
+      if (activeFilter === "ALL") return true;
+      return project.status === activeFilter;
+    });
+  }, [allProjects, activeFilter]);
+
+  const displayedPassports: DashboardPassport[] = IS_PROTOCOL_DEPLOYED
+    ? liveUserPassports
+    : MOCK_PASSPORTS;
+
+  const displayedArbitrationFeed: ArbitrationFeedRow[] = IS_PROTOCOL_DEPLOYED
+    ? liveArbitrationFeed
+    : MOCK_ARBITRATION_FEED;
 
   return (
     <div className="mx-auto max-w-[1400px] space-y-6 px-4 pt-6 sm:px-6 lg:px-8">
@@ -316,7 +819,7 @@ export function DashboardClient() {
           </div>
           <div className="mt-3 flex items-baseline gap-2">
             <AnimatedNumber
-              value={MOCK_KPI_SNAPSHOT.totalValueEscrowedUsd}
+              value={totalValueEscrowedUsd}
               decimals={2}
               prefix="$"
               className="text-2xl font-bold text-slate-50"
@@ -324,7 +827,7 @@ export function DashboardClient() {
             <span className="font-mono text-xs text-slate-400">tUSD8</span>
           </div>
           <p className="mt-2 font-mono text-xs text-teal-400">
-            {MOCK_KPI_SNAPSHOT.tvlDeltaLabel}
+            {tvlSublabel}
           </p>
         </motion.div>
 
@@ -349,7 +852,7 @@ export function DashboardClient() {
           </div>
           <p className="mt-2 text-xs text-slate-400">
             <span className="font-mono tabular-nums text-slate-300">
-              {MOCK_KPI_SNAPSHOT.lockedMilestonesCount}
+              {lockedMilestonesCount}
             </span>{" "}
             milestones locked in escrow
           </p>
@@ -379,7 +882,7 @@ export function DashboardClient() {
           </div>
           <div className="mt-2">
             <span className="inline-flex items-center rounded-md border border-ice/30 bg-ice/10 px-2 py-0.5 font-mono text-[11px] text-ice-400">
-              {MOCK_KPI_SNAPSHOT.quorumLabel}
+              2-of-3 consensus threshold
             </span>
           </div>
         </motion.div>
@@ -405,7 +908,7 @@ export function DashboardClient() {
             />
           </div>
           <p className="mt-2 text-xs text-slate-400">
-            {MOCK_KPI_SNAPSHOT.feeSublabel}
+            0% on client refunds
           </p>
         </motion.div>
       </motion.section>
@@ -466,82 +969,131 @@ export function DashboardClient() {
             </div>
 
             {/* Table Header (desktop) */}
-            <div className="hidden grid-cols-12 items-center gap-4 border-b border-hairline/70 bg-canvas/40 px-6 py-2.5 font-mono text-[10px] font-semibold tracking-wider text-slate-500 sm:grid">
-              <div className="col-span-5">PROJECT / CLIENT</div>
-              <div className="col-span-3">MILESTONE PROGRESS</div>
-              <div className="col-span-2 text-right">ESCROW BUDGET</div>
-              <div className="col-span-2 text-right">STATUS</div>
-            </div>
+            {filteredProjects.length > 0 && (
+              <div className="hidden grid-cols-12 items-center gap-4 border-b border-hairline/70 bg-canvas/40 px-6 py-2.5 font-mono text-[10px] font-semibold tracking-wider text-slate-500 sm:grid">
+                <div className="col-span-5">PROJECT / CLIENT</div>
+                <div className="col-span-3">MILESTONE PROGRESS</div>
+                <div className="col-span-2 text-right">ESCROW BUDGET</div>
+                <div className="col-span-2 text-right">STATUS</div>
+              </div>
+            )}
 
-            {/* Animated Project Rows */}
+            {/* Animated Project Rows or Empty State */}
             <div className="divide-y divide-hairline/60">
               <AnimatePresence mode="popLayout">
-                {filteredProjects.map((project) => (
+                {IS_PROTOCOL_DEPLOYED && allProjects.length === 0 ? (
                   <motion.div
-                    key={project.id}
-                    layout
-                    initial={{ opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -6 }}
-                    transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                    key="empty-projects-live"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    className="flex flex-col items-center justify-center px-6 py-14 text-center"
                   >
+                    <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-copper/30 bg-copper/10">
+                      <LayoutGrid className="h-5 w-5 text-copper-400" />
+                    </div>
+                    <h3 className="mt-3.5 font-display text-sm font-semibold text-slate-100">
+                      No escrow projects on Aevum yet
+                    </h3>
+                    <p className="mt-1 max-w-sm text-xs leading-relaxed text-slate-400">
+                      Launch the first milestone-gated tUSD8 escrow vault on
+                      QDay Aevum Testnet with ERC-8004 verification.
+                    </p>
                     <Link
                       href="/projects"
-                      className="group grid grid-cols-1 items-center gap-3 px-5 py-4 transition-colors hover:bg-elevated/60 sm:grid-cols-12 sm:gap-4 sm:px-6"
+                      className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-copper px-4 py-2 text-xs font-semibold text-canvas shadow-[0_0_20px_rgba(234,122,61,0.25)] transition-colors hover:bg-copper-600"
                     >
-                      {/* Project Icon + Title + ID + Client */}
-                      <div className="flex items-start gap-3 sm:col-span-5">
-                        <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-hairline bg-elevated/80 transition-colors group-hover:border-copper/35">
-                          <ProjectIcon kind={project.icon} />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="truncate font-display text-sm font-semibold text-slate-100 group-hover:text-copper-400">
-                              {project.title}
-                            </span>
-                            <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-slate-500 opacity-0 transition-opacity group-hover:opacity-100" />
-                          </div>
-                          <div className="mt-0.5 flex items-center gap-2 font-mono text-[11px] tabular-nums text-slate-400">
-                            <span className="text-ice-400">{project.id}</span>
-                            <span className="text-slate-600">•</span>
-                            <span>{shortenAddress(project.clientAddress)}</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Segmented Milestone Progress */}
-                      <div className="sm:col-span-3">
-                        <MilestoneSegmentBar
-                          segments={project.milestones}
-                          completedCount={project.completedCount}
-                          totalCount={project.totalCount}
-                          isCompletedProject={project.status === "COMPLETED"}
-                        />
-                      </div>
-
-                      {/* Escrow Budget */}
-                      <div className="flex items-center justify-between sm:col-span-2 sm:flex-col sm:items-end">
-                        <span className="font-mono text-xs text-slate-500 sm:hidden">
-                          Escrow Budget
-                        </span>
-                        <div className="text-right font-mono tabular-nums">
-                          <div className="text-sm font-semibold text-slate-100">
-                            {formatTUSD8(project.budgetTUSD8)}
-                          </div>
-                          <div className="text-[10px] text-slate-400">tUSD8</div>
-                        </div>
-                      </div>
-
-                      {/* Status Pill */}
-                      <div className="flex items-center justify-between sm:col-span-2 sm:justify-end">
-                        <span className="font-mono text-xs text-slate-500 sm:hidden">
-                          Status
-                        </span>
-                        <StatusPill status={project.status} />
-                      </div>
+                      <Plus className="h-3.5 w-3.5" />
+                      Create First Escrow Project
                     </Link>
                   </motion.div>
-                ))}
+                ) : filteredProjects.length === 0 ? (
+                  <motion.div
+                    key="empty-projects-filter"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    className="px-6 py-10 text-center"
+                  >
+                    <p className="text-xs text-slate-400">
+                      No escrow projects match the selected status filter.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setActiveFilter("ALL")}
+                      className="mt-3 rounded-lg border border-copper/35 bg-copper/10 px-3 py-1.5 font-mono text-[11px] font-medium text-copper-400 transition-colors hover:bg-copper/20"
+                    >
+                      Show All Projects
+                    </button>
+                  </motion.div>
+                ) : (
+                  filteredProjects.map((project) => (
+                    <motion.div
+                      key={project.id}
+                      layout
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                    >
+                      <Link
+                        href={`/projects/${project.projectId}`}
+                        className="group grid grid-cols-1 items-center gap-3 px-5 py-4 transition-colors hover:bg-elevated/60 sm:grid-cols-12 sm:gap-4 sm:px-6"
+                      >
+                        {/* Project Icon + Title + ID + Client */}
+                        <div className="flex items-start gap-3 sm:col-span-5">
+                          <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-hairline bg-elevated/80 transition-colors group-hover:border-copper/35">
+                            <ProjectIcon kind={project.icon} />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate font-display text-sm font-semibold text-slate-100 group-hover:text-copper-400">
+                                {project.title}
+                              </span>
+                              <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-slate-500 opacity-0 transition-opacity group-hover:opacity-100" />
+                            </div>
+                            <div className="mt-0.5 flex items-center gap-2 font-mono text-[11px] tabular-nums text-slate-400">
+                              <span className="text-ice-400">{project.id}</span>
+                              <span className="text-slate-600">•</span>
+                              <span>{shortenAddress(project.clientAddress)}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Segmented Milestone Progress */}
+                        <div className="sm:col-span-3">
+                          <MilestoneSegmentBar
+                            segments={project.milestones}
+                            completedCount={project.completedCount}
+                            totalCount={project.totalCount}
+                            isCompletedProject={project.status === "COMPLETED"}
+                          />
+                        </div>
+
+                        {/* Escrow Budget */}
+                        <div className="flex items-center justify-between sm:col-span-2 sm:flex-col sm:items-end">
+                          <span className="font-mono text-xs text-slate-500 sm:hidden">
+                            Escrow Budget
+                          </span>
+                          <div className="text-right font-mono tabular-nums">
+                            <div className="text-sm font-semibold text-slate-100">
+                              {formatTUSD8(project.budgetTUSD8)}
+                            </div>
+                            <div className="text-[10px] text-slate-400">tUSD8</div>
+                          </div>
+                        </div>
+
+                        {/* Status Pill */}
+                        <div className="flex items-center justify-between sm:col-span-2 sm:justify-end">
+                          <span className="font-mono text-xs text-slate-500 sm:hidden">
+                            Status
+                          </span>
+                          <StatusPill status={project.status} />
+                        </div>
+                      </Link>
+                    </motion.div>
+                  ))
+                )}
               </AnimatePresence>
             </div>
           </div>
@@ -590,76 +1142,107 @@ export function DashboardClient() {
             </div>
 
             <div className="mt-4 space-y-3">
-              {MOCK_PASSPORTS.map((passport) => (
-                <Link
-                  key={passport.tokenId}
-                  href="/identity"
-                  className={`group block rounded-xl border border-hairline bg-elevated/55 p-4 transition-all duration-200 hover:bg-elevated ${
-                    passport.isActiveArbiter
-                      ? "hover:border-ice/45 hover:shadow-ice-glow"
-                      : "hover:border-copper/45 hover:shadow-card-glow"
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <div
-                        className={`flex h-8 w-8 items-center justify-center rounded-lg border ${
+              {IS_PROTOCOL_DEPLOYED && !isConnected ? (
+                <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-hairline bg-canvas/50 px-4 py-8 text-center">
+                  <Wallet className="h-6 w-6 text-slate-500" />
+                  <p className="mt-2.5 text-xs font-medium text-slate-200">
+                    Connect wallet
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    Connect your wallet on QDay Aevum to view your minted
+                    ERC-8004 identity passports.
+                  </p>
+                </div>
+              ) : displayedPassports.length === 0 ? (
+                <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-hairline bg-canvas/50 px-4 py-8 text-center">
+                  <Fingerprint className="h-6 w-6 text-ice-400" />
+                  <p className="mt-2.5 text-xs font-medium text-slate-200">
+                    No ERC-8004 passports minted yet
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    Mint a Client, Freelancer, or AI Arbiter identity NFT to
+                    participate in escrow workflows.
+                  </p>
+                  <Link
+                    href="/identity"
+                    className="mt-3.5 inline-flex items-center gap-1.5 rounded-lg border border-ice/35 bg-ice/10 px-3 py-1.5 font-mono text-[11px] font-semibold text-ice-400 transition-colors hover:bg-ice/20"
+                  >
+                    <Fingerprint className="h-3.5 w-3.5" />
+                    Mint Passport
+                  </Link>
+                </div>
+              ) : (
+                displayedPassports.map((passport) => (
+                  <Link
+                    key={passport.tokenId}
+                    href="/identity"
+                    className={`group block rounded-xl border border-hairline bg-elevated/55 p-4 transition-all duration-200 hover:bg-elevated ${
+                      passport.isActiveArbiter
+                        ? "hover:border-ice/45 hover:shadow-ice-glow"
+                        : "hover:border-copper/45 hover:shadow-card-glow"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <div
+                          className={`flex h-8 w-8 items-center justify-center rounded-lg border ${
+                            passport.isActiveArbiter
+                              ? "border-ice/30 bg-ice/10"
+                              : "border-copper/30 bg-copper/10"
+                          }`}
+                        >
+                          <Fingerprint
+                            className={`h-4 w-4 ${
+                              passport.isActiveArbiter
+                                ? "text-ice-400"
+                                : "text-copper-400"
+                            }`}
+                          />
+                        </div>
+                        <div>
+                          <div className="font-display text-sm font-semibold text-slate-100">
+                            {passport.label}
+                          </div>
+                          <div className="font-mono text-[11px] tabular-nums text-slate-400">
+                            ERC-8004 Token #{passport.tokenId}
+                          </div>
+                        </div>
+                      </div>
+
+                      <span
+                        className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider ${
                           passport.isActiveArbiter
-                            ? "border-ice/30 bg-ice/10"
-                            : "border-copper/30 bg-copper/10"
+                            ? "border-ice/35 bg-ice/10 text-ice-400"
+                            : "border-copper/30 bg-copper/15 text-copper-400"
                         }`}
                       >
-                        <Fingerprint
-                          className={`h-4 w-4 ${
-                            passport.isActiveArbiter
-                              ? "text-ice-400"
-                              : "text-copper-400"
-                          }`}
-                        />
-                      </div>
-                      <div>
-                        <div className="font-display text-sm font-semibold text-slate-100">
-                          {passport.label}
-                        </div>
-                        <div className="font-mono text-[11px] tabular-nums text-slate-400">
-                          ERC-8004 Token #{passport.tokenId}
-                        </div>
-                      </div>
-                    </div>
-
-                    <span
-                      className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider ${
-                        passport.isActiveArbiter
-                          ? "border-ice/35 bg-ice/10 text-ice-400"
-                          : "border-copper/30 bg-copper/15 text-copper-400"
-                      }`}
-                    >
-                      {passport.badge}
-                    </span>
-                  </div>
-
-                  <div className="mt-3.5 flex items-center justify-between border-t border-hairline/70 pt-3">
-                    <span className="font-mono text-[10px] tracking-wider text-slate-400">
-                      TRUST SCORE
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <div className="h-1.5 w-20 overflow-hidden rounded-full bg-slate-800">
-                        <div
-                          style={{ width: `${passport.trustScore}%` }}
-                          className={`h-full rounded-full ${
-                            passport.isActiveArbiter
-                              ? "bg-ice-400"
-                              : "bg-copper"
-                          }`}
-                        />
-                      </div>
-                      <span className="font-mono text-xs font-semibold tabular-nums text-slate-100">
-                        {passport.trustScore}/100
+                        {passport.badge}
                       </span>
                     </div>
-                  </div>
-                </Link>
-              ))}
+
+                    <div className="mt-3.5 flex items-center justify-between border-t border-hairline/70 pt-3">
+                      <span className="font-mono text-[10px] tracking-wider text-slate-400">
+                        TRUST SCORE
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <div className="h-1.5 w-20 overflow-hidden rounded-full bg-slate-800">
+                          <div
+                            style={{ width: `${passport.trustScore}%` }}
+                            className={`h-full rounded-full ${
+                              passport.isActiveArbiter
+                                ? "bg-ice-400"
+                                : "bg-copper"
+                            }`}
+                          />
+                        </div>
+                        <span className="font-mono text-xs font-semibold tabular-nums text-slate-100">
+                          {passport.trustScore}/100
+                        </span>
+                      </div>
+                    </div>
+                  </Link>
+                ))
+              )}
             </div>
           </div>
 
@@ -678,91 +1261,123 @@ export function DashboardClient() {
               </div>
             </div>
 
-            <motion.div
-              variants={containerStagger}
-              initial="hidden"
-              animate="show"
-              className="space-y-3 p-5"
-            >
-              {MOCK_ARBITRATION_FEED.map((event) => {
-                const iconConfig =
-                  event.type === "approved"
-                    ? {
-                        Icon: CheckCircle2,
-                        color: "text-copper-400",
-                        bg: "bg-copper/10 border-copper/25",
-                      }
-                    : event.type === "disputed"
-                    ? {
-                        Icon: AlertTriangle,
-                        color: "text-rose-400",
-                        bg: "bg-rose-500/10 border-rose-500/25",
-                      }
-                    : {
-                        Icon: ShieldCheck,
-                        color: "text-ice-400",
-                        bg: "bg-ice/10 border-ice/25",
-                      };
+            {displayedArbitrationFeed.length === 0 ? (
+              <div className="flex flex-col items-center justify-center px-5 py-9 text-center">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-teal-500/30 bg-teal-500/10">
+                  <ShieldCheck className="h-4 w-4 text-teal-400" />
+                </div>
+                <p className="mt-3 text-xs font-medium text-slate-200">
+                  No on-chain disputes yet — all milestones settled cleanly
+                </p>
+                <Link
+                  href="/disputes"
+                  className="mt-3 inline-flex items-center gap-1 font-mono text-[11px] font-medium text-ice-400 transition-colors hover:text-ice"
+                >
+                  Open Arbitration Tribunal
+                  <ArrowUpRight className="h-3 w-3" />
+                </Link>
+              </div>
+            ) : (
+              <motion.div
+                variants={containerStagger}
+                initial="hidden"
+                animate="show"
+                className="space-y-3 p-5"
+              >
+                {displayedArbitrationFeed.map((event) => {
+                  const iconConfig =
+                    event.type === "approved"
+                      ? {
+                          Icon: CheckCircle2,
+                          color: "text-copper-400",
+                          bg: "bg-copper/10 border-copper/25",
+                        }
+                      : event.type === "disputed"
+                      ? {
+                          Icon: AlertTriangle,
+                          color: "text-rose-400",
+                          bg: "bg-rose-500/10 border-rose-500/25",
+                        }
+                      : {
+                          Icon: ShieldCheck,
+                          color: "text-ice-400",
+                          bg: "bg-ice/10 border-ice/25",
+                        };
 
-                const EventIcon = iconConfig.Icon;
+                  const EventIcon = iconConfig.Icon;
 
-                return (
-                  <motion.div
-                    key={event.id}
-                    variants={cardItem}
-                    className="rounded-xl border border-hairline/80 bg-elevated/45 p-3.5 transition-colors hover:border-hairline hover:bg-elevated/75"
-                  >
-                    <div className="flex items-start gap-3">
-                      <div
-                        className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border ${iconConfig.bg}`}
-                      >
-                        <EventIcon className={`h-3.5 w-3.5 ${iconConfig.color}`} />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-semibold text-slate-100">
-                            {event.title}
-                          </span>
-                          <span className="shrink-0 font-mono text-[10px] text-slate-500">
-                            {event.timestamp}
-                          </span>
+                  return (
+                    <motion.div
+                      key={event.id}
+                      variants={cardItem}
+                      className="rounded-xl border border-hairline/80 bg-elevated/45 p-3.5 transition-colors hover:border-hairline hover:bg-elevated/75"
+                    >
+                      <div className="flex items-start gap-3">
+                        <div
+                          className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border ${iconConfig.bg}`}
+                        >
+                          <EventIcon className={`h-3.5 w-3.5 ${iconConfig.color}`} />
                         </div>
-                        <p className="mt-1 text-xs leading-relaxed text-slate-400">
-                          {event.type === "approved" ? (
-                            <>
-                              Released{" "}
-                              <span className="font-mono font-medium text-copper-400">
-                                +990.00 tUSD8
-                              </span>{" "}
-                              for #TRL-104 DeFi Vault Audit
-                            </>
-                          ) : (
-                            event.detail
-                          )}
-                        </p>
-                        <div className="mt-2">
-                          <a
-                            href={explorerTxUrl(event.txHash)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 rounded-md border border-hairline bg-canvas/70 px-2 py-0.5 font-mono text-[10px] tabular-nums text-slate-300 transition-colors hover:border-ice/40 hover:text-ice-400"
-                          >
-                            {shortenHash(event.txHash)}
-                            <ArrowUpRight className="h-2.5 w-2.5" />
-                          </a>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-slate-100">
+                              {event.title}
+                            </span>
+                            <span className="shrink-0 font-mono text-[10px] text-slate-500">
+                              {event.timestamp}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                            {!IS_PROTOCOL_DEPLOYED && event.type === "approved" ? (
+                              <>
+                                Released{" "}
+                                <span className="font-mono font-medium text-copper-400">
+                                  +990.00 tUSD8
+                                </span>{" "}
+                                for #TRL-104 DeFi Vault Audit
+                              </>
+                            ) : (
+                              event.detail
+                            )}
+                          </p>
+                          <div className="mt-2">
+                            {event.href ? (
+                              <Link
+                                href={event.href}
+                                className="inline-flex items-center gap-1 rounded-md border border-hairline bg-canvas/70 px-2 py-0.5 font-mono text-[10px] text-slate-300 transition-colors hover:border-ice/40 hover:text-ice-400"
+                              >
+                                View in Tribunal
+                                <ArrowUpRight className="h-2.5 w-2.5" />
+                              </Link>
+                            ) : (
+                              <a
+                                href={explorerTxUrl(event.txHash)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 rounded-md border border-hairline bg-canvas/70 px-2 py-0.5 font-mono text-[10px] tabular-nums text-slate-300 transition-colors hover:border-ice/40 hover:text-ice-400"
+                              >
+                                {shortenHash(event.txHash)}
+                                <ArrowUpRight className="h-2.5 w-2.5" />
+                              </a>
+                            )}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  </motion.div>
-                );
-              })}
-            </motion.div>
+                    </motion.div>
+                  );
+                })}
+              </motion.div>
+            )}
 
             {/* Bottom L2 Block / Aevum Testnet Bar */}
             <div className="flex items-center justify-between border-t border-hairline bg-canvas/50 px-5 py-3 font-mono text-[11px] tabular-nums text-slate-400">
               <div className="flex items-center gap-2">
                 <span className="text-slate-500">L2 Block</span>
-                <span className="text-slate-200">#1,842,910</span>
+                <span className="text-slate-200">
+                  {typeof liveBlockNumber === "bigint"
+                    ? `#${liveBlockNumber.toLocaleString()}`
+                    : "Syncing..."}
+                </span>
               </div>
               <span className="text-ice-400">Aevum Testnet (44005)</span>
             </div>
