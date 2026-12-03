@@ -37,6 +37,7 @@ import {
 import { hexToString, keccak256, stringToBytes, zeroAddress } from "viem";
 import { useReadContract, useReadContracts } from "wagmi";
 import { ProofInspectorModal } from "@/components/disputes/ProofInspectorModal";
+import { SkeletonCard, SkeletonTableRows } from "@/components/ui/Skeleton";
 import {
   AGENT_ROLE_LABELS,
   parseAgentCardUri,
@@ -446,13 +447,14 @@ export function ReputationClient() {
   /* Live On-Chain Reads (when IS_PROTOCOL_DEPLOYED is true)                  */
   /* ------------------------------------------------------------------------ */
 
-  const { data: onChainTotalAgents } = useReadContract({
-    address: CONTRACT_ADDRESSES.IdentityRegistry,
-    abi: IDENTITY_REGISTRY_ABI,
-    functionName: "totalAgents",
-    chainId: aevumTestnet.id,
-    query: { enabled: IS_PROTOCOL_DEPLOYED },
-  });
+  const { data: onChainTotalAgents, isLoading: isLoadingTotalAgents } =
+    useReadContract({
+      address: CONTRACT_ADDRESSES.IdentityRegistry,
+      abi: IDENTITY_REGISTRY_ABI,
+      functionName: "totalAgents",
+      chainId: aevumTestnet.id,
+      query: { enabled: IS_PROTOCOL_DEPLOYED },
+    });
 
   const agentIdsToFetch = useMemo<bigint[]>(() => {
     if (!IS_PROTOCOL_DEPLOYED || !onChainTotalAgents) return [];
@@ -474,18 +476,19 @@ export function ReputationClient() {
     },
   });
 
-  const { data: onChainAgentInfosRaw } = useReadContracts({
-    contracts: agentIdsToFetch.map((id) => ({
-      address: CONTRACT_ADDRESSES.IdentityRegistry,
-      abi: IDENTITY_REGISTRY_ABI,
-      functionName: "getAgentInfo" as const,
-      args: [id] as const,
-      chainId: aevumTestnet.id,
-    })),
-    query: {
-      enabled: IS_PROTOCOL_DEPLOYED && agentIdsToFetch.length > 0,
-    },
-  });
+  const { data: onChainAgentInfosRaw, isLoading: isLoadingAgentInfos } =
+    useReadContracts({
+      contracts: agentIdsToFetch.map((id) => ({
+        address: CONTRACT_ADDRESSES.IdentityRegistry,
+        abi: IDENTITY_REGISTRY_ABI,
+        functionName: "getAgentInfo" as const,
+        args: [id] as const,
+        chainId: aevumTestnet.id,
+      })),
+      query: {
+        enabled: IS_PROTOCOL_DEPLOYED && agentIdsToFetch.length > 0,
+      },
+    });
 
   const { data: onChainTokenUrisRaw } = useReadContracts({
     contracts: agentIdsToFetch.map((id) => ({
@@ -513,18 +516,19 @@ export function ReputationClient() {
     },
   });
 
-  const { data: onChainFeedbacksRaw } = useReadContracts({
-    contracts: agentIdsToFetch.map((id) => ({
-      address: CONTRACT_ADDRESSES.ReputationRegistry,
-      abi: REPUTATION_REGISTRY_ABI,
-      functionName: "getAgentFeedbacks" as const,
-      args: [id, 0n, 20n] as const,
-      chainId: aevumTestnet.id,
-    })),
-    query: {
-      enabled: IS_PROTOCOL_DEPLOYED && agentIdsToFetch.length > 0,
-    },
-  });
+  const { data: onChainFeedbacksRaw, isLoading: isLoadingFeedbacks } =
+    useReadContracts({
+      contracts: agentIdsToFetch.map((id) => ({
+        address: CONTRACT_ADDRESSES.ReputationRegistry,
+        abi: REPUTATION_REGISTRY_ABI,
+        functionName: "getAgentFeedbacks" as const,
+        args: [id, 0n, 20n] as const,
+        chainId: aevumTestnet.id,
+      })),
+      query: {
+        enabled: IS_PROTOCOL_DEPLOYED && agentIdsToFetch.length > 0,
+      },
+    });
 
   // Identify on-chain arbiter agent IDs to query ValidationRegistry.getValidatorRequests
   const onChainArbiterIds = useMemo<bigint[]>(() => {
@@ -542,7 +546,10 @@ export function ReputationClient() {
     return ids;
   }, [agentIdsToFetch, onChainAgentInfosRaw]);
 
-  const { data: onChainValidatorReqIdsRaw } = useReadContracts({
+  const {
+    data: onChainValidatorReqIdsRaw,
+    isLoading: isLoadingValidatorReqIds,
+  } = useReadContracts({
     contracts: onChainArbiterIds.map((id) => ({
       address: CONTRACT_ADDRESSES.ValidationRegistry,
       abi: VALIDATION_REGISTRY_ABI,
@@ -567,19 +574,37 @@ export function ReputationClient() {
     return Array.from(unique).slice(0, 24);
   }, [onChainValidatorReqIdsRaw]);
 
-  const { data: onChainValidationsRaw } = useReadContracts({
-    contracts: flattenedValidationRequestIds.map((reqId) => ({
-      address: CONTRACT_ADDRESSES.ValidationRegistry,
-      abi: VALIDATION_REGISTRY_ABI,
-      functionName: "getValidation" as const,
-      args: [reqId] as const,
-      chainId: aevumTestnet.id,
-    })),
-    query: {
-      enabled:
-        IS_PROTOCOL_DEPLOYED && flattenedValidationRequestIds.length > 0,
-    },
-  });
+  const { data: onChainValidationsRaw, isLoading: isLoadingValidations } =
+    useReadContracts({
+      contracts: flattenedValidationRequestIds.map((reqId) => ({
+        address: CONTRACT_ADDRESSES.ValidationRegistry,
+        abi: VALIDATION_REGISTRY_ABI,
+        functionName: "getValidation" as const,
+        args: [reqId] as const,
+        chainId: aevumTestnet.id,
+      })),
+      query: {
+        enabled:
+          IS_PROTOCOL_DEPLOYED && flattenedValidationRequestIds.length > 0,
+      },
+    });
+
+  const isInitialAgentsLoading =
+    IS_PROTOCOL_DEPLOYED &&
+    (isLoadingTotalAgents ||
+      (agentIdsToFetch.length > 0 && isLoadingAgentInfos));
+
+  const isInitialFeedbackLoading =
+    IS_PROTOCOL_DEPLOYED &&
+    (isLoadingTotalAgents ||
+      (agentIdsToFetch.length > 0 && isLoadingFeedbacks));
+
+  const isInitialValidationsLoading =
+    IS_PROTOCOL_DEPLOYED &&
+    (isLoadingTotalAgents ||
+      (agentIdsToFetch.length > 0 && isLoadingAgentInfos) ||
+      (onChainArbiterIds.length > 0 && isLoadingValidatorReqIds) ||
+      (flattenedValidationRequestIds.length > 0 && isLoadingValidations));
 
   /* ------------------------------------------------------------------------ */
   /* Unified Data Model (Live On-Chain OR Interactive Preview)                */
@@ -1164,7 +1189,13 @@ export function ReputationClient() {
           </span>
         </div>
 
-        {IS_PROTOCOL_DEPLOYED && agents.length === 0 ? (
+        {isInitialAgentsLoading ? (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <SkeletonCard lines={2} />
+            <SkeletonCard lines={2} />
+            <SkeletonCard lines={2} />
+          </div>
+        ) : IS_PROTOCOL_DEPLOYED && agents.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-hairline bg-surface p-10 text-center">
             <Award className="h-8 w-8 text-copper-400/80" />
             <h3 className="mt-3 font-display text-sm font-semibold text-slate-100">
@@ -1448,8 +1479,11 @@ export function ReputationClient() {
 
           {/* Feedback Rows */}
           <div className="flex-1 divide-y divide-hairline/70">
-            <AnimatePresence mode="popLayout">
-              {paginatedFeedbacks.length === 0 ? (
+            {isInitialFeedbackLoading ? (
+              <SkeletonTableRows rows={4} />
+            ) : (
+              <AnimatePresence mode="popLayout">
+                {paginatedFeedbacks.length === 0 ? (
                 <motion.div
                   key="empty-feedback"
                   initial={{ opacity: 0 }}
@@ -1564,6 +1598,7 @@ export function ReputationClient() {
                 ))
               )}
             </AnimatePresence>
+            )}
           </div>
 
           {/* Pagination Footer */}
@@ -1631,8 +1666,14 @@ export function ReputationClient() {
 
           {/* Proof Cards */}
           <div className="flex-1 space-y-3.5 p-4">
-            <AnimatePresence mode="popLayout">
-              {filteredValidationLogs.length === 0 ? (
+            {isInitialValidationsLoading ? (
+              <div className="space-y-3.5">
+                <SkeletonCard lines={2} />
+                <SkeletonCard lines={2} />
+              </div>
+            ) : (
+              <AnimatePresence mode="popLayout">
+                {filteredValidationLogs.length === 0 ? (
                 <motion.div
                   key="empty-validations"
                   initial={{ opacity: 0 }}
@@ -1809,6 +1850,7 @@ export function ReputationClient() {
                 ))
               )}
             </AnimatePresence>
+            )}
           </div>
 
           {/* Proof Log Footer */}

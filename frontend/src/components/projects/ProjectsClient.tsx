@@ -50,6 +50,7 @@ import {
   useWriteContract,
 } from "wagmi";
 import { AnimatedNumber } from "@/components/motion/AnimatedNumber";
+import { SkeletonCard } from "@/components/ui/Skeleton";
 import {
   AcceptProjectModal,
   CancelProjectModal,
@@ -72,6 +73,7 @@ import {
   IS_PROTOCOL_DEPLOYED,
   TUSD8_DECIMALS,
 } from "@/lib/contracts/addresses";
+import { parseWeb3Error } from "@/lib/errorParser";
 import {
   explorerAddressUrl,
   explorerTxUrl,
@@ -288,14 +290,17 @@ export function ProjectsClient() {
   /* Live On-Chain Reads (enabled when IS_PROTOCOL_DEPLOYED === true)         */
   /* ------------------------------------------------------------------------ */
 
-  const { data: liveTotalProjectsRaw, refetch: refetchTotalProjects } =
-    useReadContract({
-      address: CONTRACT_ADDRESSES.ProjectManager,
-      abi: PROJECT_MANAGER_ABI,
-      functionName: "totalProjects",
-      chainId: aevumTestnet.id,
-      query: { enabled: IS_PROTOCOL_DEPLOYED },
-    });
+  const {
+    data: liveTotalProjectsRaw,
+    isLoading: isLoadingTotalProjects,
+    refetch: refetchTotalProjects,
+  } = useReadContract({
+    address: CONTRACT_ADDRESSES.ProjectManager,
+    abi: PROJECT_MANAGER_ABI,
+    functionName: "totalProjects",
+    chainId: aevumTestnet.id,
+    query: { enabled: IS_PROTOCOL_DEPLOYED },
+  });
 
   const { data: liveFeeBpsRaw } = useReadContract({
     address: CONTRACT_ADDRESSES.MilestoneEscrow,
@@ -358,13 +363,16 @@ export function ProjectsClient() {
     });
   }, [liveProjectIds]);
 
-  const { data: projectResults, refetch: refetchProjectsMulticall } =
-    useReadContracts({
-      contracts: projectMulticallContracts,
-      query: {
-        enabled: IS_PROTOCOL_DEPLOYED && projectMulticallContracts.length > 0,
-      },
-    });
+  const {
+    data: projectResults,
+    isLoading: isLoadingProjectsMulticall,
+    refetch: refetchProjectsMulticall,
+  } = useReadContracts({
+    contracts: projectMulticallContracts,
+    query: {
+      enabled: IS_PROTOCOL_DEPLOYED && projectMulticallContracts.length > 0,
+    },
+  });
 
   // Read user's IdentityRegistry passports when deployed
   const { data: liveTotalAgentsRaw } = useReadContract({
@@ -664,10 +672,16 @@ export function ProjectsClient() {
   useEffect(() => {
     const err = writeError ?? receiptError;
     if (!err) return;
-    const message =
-      err.message.split("\n")[0]?.slice(0, 140) || "Transaction rejected.";
-    showToast("error", "Transaction Failed", message);
-  }, [writeError, receiptError]);
+    showToast("error", "Transaction Failed", parseWeb3Error(err));
+    setPendingActionLabel(null);
+    setLastWriteKind(null);
+    resetWrite();
+  }, [writeError, receiptError, resetWrite]);
+
+  const isInitialProjectsLoading =
+    IS_PROTOCOL_DEPLOYED &&
+    (isLoadingTotalProjects ||
+      (liveProjectIds.length > 0 && isLoadingProjectsMulticall));
 
   /* ------------------------------------------------------------------------ */
   /* Unified Data View (Live On-Chain vs Interactive Preview Mode)            */
@@ -1403,8 +1417,15 @@ export function ProjectsClient() {
             )}
           </div>
 
-          <AnimatePresence mode="popLayout">
-            {filteredProjects.length === 0 ? (
+          {isInitialProjectsLoading ? (
+            <div className="space-y-4">
+              <SkeletonCard lines={3} />
+              <SkeletonCard lines={3} />
+              <SkeletonCard lines={3} />
+            </div>
+          ) : (
+            <AnimatePresence mode="popLayout">
+              {filteredProjects.length === 0 ? (
               <motion.div
                 key="empty-state"
                 layout
@@ -1728,6 +1749,7 @@ export function ProjectsClient() {
               })
             )}
           </AnimatePresence>
+          )}
         </div>
 
         {/* RIGHT (5 cols): Sticky "Create Escrow Project" Builder Card */}

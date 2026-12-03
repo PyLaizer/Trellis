@@ -1,6 +1,6 @@
 # Trellis — Progress Tracker
 
-## Overall Status: 🟢 Stage 3B Merged into `main` — Ready for Stage 3C (UI Polish)
+## Overall Status: 🟢 Stage 3C Complete (`feat/stage-3c-ui-polish`) — Ready to Merge & Start Stage 3D (Docs + Docker)
 
 ---
 
@@ -113,10 +113,11 @@
 - **Status:** ✅ Complete & merged into `main`
 
 ### Stage 3C: UI Polish
-- [ ] Loading states
-- [ ] Error handling
-- [ ] Toast notifications
-- **Status:** ⬜ Not Started
+- [x] Human-readable Web3 & Solidity custom error parser (`frontend/src/lib/errorParser.ts`) wired into all write toasts
+- [x] Copper & Ice skeleton loading states (`frontend/src/components/ui/Skeleton.tsx`) across all 6 pages
+- [x] Global App Router `error.tsx` & `loading.tsx` + responsive mobile nav drawer in `Navbar.tsx`
+- [x] Verified clean `npm run build` on `feat/stage-3c-ui-polish` (0 TypeScript/lint errors)
+- **Status:** ✅ Complete (on branch `feat/stage-3c-ui-polish`)
 
 ### Stage 3D: Documentation
 - [ ] README.md
