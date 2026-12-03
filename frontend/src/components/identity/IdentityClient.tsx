@@ -27,6 +27,7 @@ import {
   useAccount,
   useReadContract,
   useReadContracts,
+  useSwitchChain,
   useWaitForTransactionReceipt,
   useWriteContract,
 } from "wagmi";
@@ -124,7 +125,8 @@ function RoleIcon({
 }
 
 export function IdentityClient() {
-  const { address: connectedAddress, isConnected } = useAccount();
+  const { address: connectedAddress, isConnected, chainId } = useAccount();
+  const { switchChainAsync } = useSwitchChain();
 
   // Local interactive Preview Mode state
   const [mockUserPassports, setMockUserPassports] = useState<PassportRecord[]>(
@@ -159,6 +161,9 @@ export function IdentityClient() {
   const [pendingActionLabel, setPendingActionLabel] = useState<string | null>(
     null
   );
+  const [lastWriteKind, setLastWriteKind] = useState<
+    "register" | "setActive" | "setAgentURI" | "setMetadata" | null
+  >(null);
 
   function showToast(
     tone: ToastState["tone"],
@@ -393,6 +398,14 @@ export function IdentityClient() {
       `${pendingActionLabel ?? "ERC-8004 update"} finalized on QDay Aevum.`,
       txHash
     );
+    if (lastWriteKind === "register") {
+      setDisplayName("");
+      setBio("");
+      setServiceEndpoint("");
+      setCustomUri("");
+    }
+    setPendingActionLabel(null);
+    setLastWriteKind(null);
     setUpdateUriTarget(null);
     setMetadataTarget(null);
     void refetchTotalAgents();
@@ -404,6 +417,7 @@ export function IdentityClient() {
     isConfirmed,
     txHash,
     pendingActionLabel,
+    lastWriteKind,
     refetchTotalAgents,
     refetchActiveArbiters,
     refetchIdentityMulticall,
@@ -417,7 +431,10 @@ export function IdentityClient() {
     const message =
       err.message.split("\n")[0]?.slice(0, 140) || "Transaction rejected.";
     showToast("error", "Transaction Failed", message);
-  }, [writeError, receiptError]);
+    setPendingActionLabel(null);
+    setLastWriteKind(null);
+    resetWrite();
+  }, [writeError, receiptError, resetWrite]);
 
   /* ------------------------------------------------------------------------ */
   /* Unified Data View (Live On-Chain vs Interactive Preview Mode)            */
@@ -534,7 +551,22 @@ export function IdentityClient() {
     }
   }
 
-  function handleMintSubmit(event: FormEvent<HTMLFormElement>) {
+  async function ensureAevumChain(): Promise<boolean> {
+    if (chainId === aevumTestnet.id) return true;
+    try {
+      await switchChainAsync({ chainId: aevumTestnet.id });
+      return true;
+    } catch {
+      showToast(
+        "error",
+        "Wrong Network",
+        "Switch your wallet to QDay Aevum Testnet (Chain ID 44005) to submit this transaction."
+      );
+      return false;
+    }
+  }
+
+  async function handleMintSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setFormError(null);
 
@@ -562,6 +594,8 @@ export function IdentityClient() {
         );
         return;
       }
+      if (!(await ensureAevumChain())) return;
+      setLastWriteKind("register");
       setPendingActionLabel(
         `Mint ${AGENT_ROLE_LABELS[selectedRole]} Identity NFT`
       );
@@ -634,7 +668,7 @@ export function IdentityClient() {
     );
   }
 
-  function handleToggleActive(passport: PassportRecord) {
+  async function handleToggleActive(passport: PassportRecord) {
     const nextActive = !passport.active;
 
     if (IS_PROTOCOL_DEPLOYED) {
@@ -646,6 +680,8 @@ export function IdentityClient() {
         );
         return;
       }
+      if (!(await ensureAevumChain())) return;
+      setLastWriteKind("setActive");
       setPendingActionLabel(
         `${nextActive ? "Activate" : "Pause"} Passport #${passport.agentId}`
       );
@@ -677,7 +713,7 @@ export function IdentityClient() {
     );
   }
 
-  function handleUpdateUriSubmit(agentId: number, newURI: string) {
+  async function handleUpdateUriSubmit(agentId: number, newURI: string) {
     if (IS_PROTOCOL_DEPLOYED) {
       if (!isConnected) {
         showToast(
@@ -687,6 +723,8 @@ export function IdentityClient() {
         );
         return;
       }
+      if (!(await ensureAevumChain())) return;
+      setLastWriteKind("setAgentURI");
       setPendingActionLabel(`Update URI for Passport #${agentId}`);
       writeContract({
         address: CONTRACT_ADDRESSES.IdentityRegistry,
@@ -720,7 +758,7 @@ export function IdentityClient() {
     );
   }
 
-  function handleSetMetadataSubmit(
+  async function handleSetMetadataSubmit(
     agentId: number,
     key: string,
     value: string
@@ -734,6 +772,8 @@ export function IdentityClient() {
         );
         return;
       }
+      if (!(await ensureAevumChain())) return;
+      setLastWriteKind("setMetadata");
       setPendingActionLabel(`Set Metadata "${key}" on #${agentId}`);
       writeContract({
         address: CONTRACT_ADDRESSES.IdentityRegistry,
@@ -1297,11 +1337,18 @@ export function IdentityClient() {
                   >
                     <Fingerprint className="h-8 w-8 text-slate-600" />
                     <p className="mt-3 font-display text-sm font-semibold text-slate-200">
-                      No passports match this role filter
+                      {IS_PROTOCOL_DEPLOYED && !isConnected
+                        ? "Wallet not connected"
+                        : userPassports.length === 0
+                        ? "No ERC-8004 passports minted yet"
+                        : "No passports match this role filter"}
                     </p>
                     <p className="mt-1 max-w-sm text-xs text-slate-400">
-                      Use the Mint ERC-8004 Passport Studio on the left to
-                      register a Client, Freelancer, or AI Arbiter identity NFT.
+                      {IS_PROTOCOL_DEPLOYED && !isConnected
+                        ? "Connect your wallet on QDay Aevum to view and manage your ERC-8004 passports"
+                        : userPassports.length === 0
+                        ? "No ERC-8004 passports minted yet — use the Mint Studio on the left to mint your first identity NFT"
+                        : "Use the Mint ERC-8004 Passport Studio on the left to register a Client, Freelancer, or AI Arbiter identity NFT."}
                     </p>
                   </motion.div>
                 ) : (
@@ -1589,6 +1636,20 @@ export function IdentityClient() {
           </span>
         </div>
 
+        {activeArbiterPool.length === 0 ? (
+          <div className="p-5 sm:p-6">
+            <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-hairline bg-canvas/50 px-6 py-10 text-center">
+              <Scale className="h-7 w-7 text-ice-400/70" />
+              <p className="mt-3 font-display text-sm font-semibold text-slate-200">
+                No active AI arbiters registered yet
+              </p>
+              <p className="mt-1 max-w-md text-xs text-slate-400">
+                Mint an AI Arbiter passport in the studio above to join the
+                conflict-free 2-of-3 dispute resolution pool on QDay Aevum.
+              </p>
+            </div>
+          </div>
+        ) : (
         <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2 sm:p-6 lg:grid-cols-4">
           {activeArbiterPool.map((arbiter) => {
             const isOwnedByUser =
@@ -1673,6 +1734,7 @@ export function IdentityClient() {
             );
           })}
         </div>
+        )}
       </section>
 
       {/* Modals */}

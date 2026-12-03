@@ -34,6 +34,7 @@ import {
   useAccount,
   useReadContract,
   useReadContracts,
+  useSwitchChain,
   useWaitForTransactionReceipt,
   useWriteContract,
 } from "wagmi";
@@ -42,6 +43,8 @@ import { aevumTestnet } from "@/lib/chains";
 import {
   DISPUTE_RESOLUTION_ABI,
   IDENTITY_REGISTRY_ABI,
+  MILESTONE_ESCROW_ABI,
+  PROJECT_MANAGER_ABI,
   VALIDATION_REGISTRY_ABI,
 } from "@/lib/contracts/abis";
 import {
@@ -64,7 +67,11 @@ import {
   type DisputeStatusId,
   type RulingId,
 } from "@/lib/mockDisputesData";
-import { buildJsonDataUri } from "@/lib/projectMetadata";
+import {
+  buildJsonDataUri,
+  parseMilestoneSpecUri,
+  parseProjectBriefUri,
+} from "@/lib/projectMetadata";
 
 type FilterTab = "ALL" | "OPEN" | "ASSIGNED" | "RESOLVED";
 
@@ -115,6 +122,30 @@ interface OnChainValidationTuple {
   proof: `0x${string}`;
 }
 
+interface OnChainProjectTuple {
+  projectId: bigint;
+  clientAgentId: bigint;
+  freelancerAgentId: bigint;
+  client: `0x${string}`;
+  status: number;
+  milestoneCount: number;
+  settledCount: number;
+  createdAt: bigint;
+  freelancer: `0x${string}`;
+  totalBudget: bigint;
+  metadataURI: string;
+}
+
+interface OnChainMilestoneTuple {
+  amount: bigint;
+  dueDate: bigint;
+  submittedAt: bigint;
+  status: number;
+  deliverableHash: `0x${string}`;
+  descriptionURI: string;
+  deliverableURI: string;
+}
+
 const FILTER_TABS: { id: FilterTab; label: string }[] = [
   { id: "ALL", label: "All Disputes" },
   { id: "OPEN", label: "Open" },
@@ -154,7 +185,8 @@ function isValidHexBytes(input: string): input is `0x${string}` {
 }
 
 export function DisputesClient() {
-  const { address: connectedAddress } = useAccount();
+  const { address: connectedAddress, isConnected, chainId } = useAccount();
+  const { switchChainAsync } = useSwitchChain();
 
   // Client-safe clock for live countdown (initialized deterministically for SSR)
   const [nowSec, setNowSec] = useState<number>(DEFAULT_PREVIEW_NOW_SEC);
@@ -184,18 +216,22 @@ export function DisputesClient() {
   // Verdict form state
   const [selectedRuling, setSelectedRuling] = useState<1 | 2>(1);
   const [reasoningInput, setReasoningInput] = useState<string>(
-    "ipfs://bafybeisentinel7dsp02verdict/fips204-benchmark-audit.json"
+    IS_PROTOCOL_DEPLOYED
+      ? ""
+      : "ipfs://bafybeisentinel7dsp02verdict/fips204-benchmark-audit.json"
   );
   const [proofHexInput, setProofHexInput] = useState<string>(() =>
-    toHex(
-      JSON.stringify({
-        scheme: "TEE-TDX-Quote-v4",
-        arbiter: "Sentinel-7 (#5)",
-        sigAlg: "ML-DSA-65/Dilithium-3",
-        katVerified: true,
-        confidenceBps: 9650,
-      })
-    )
+    IS_PROTOCOL_DEPLOYED
+      ? ""
+      : toHex(
+          JSON.stringify({
+            scheme: "TEE-TDX-Quote-v4",
+            arbiter: "Sentinel-7 (#5)",
+            sigAlg: "ML-DSA-65/Dilithium-3",
+            katVerified: true,
+            confidenceBps: 9650,
+          })
+        )
   );
 
   // Proof Inspector modal state
@@ -252,6 +288,19 @@ export function DisputesClient() {
       chainId: aevumTestnet.id,
       query: { enabled: IS_PROTOCOL_DEPLOYED },
     });
+
+  const { data: onChainFeeBps } = useReadContract({
+    address: CONTRACT_ADDRESSES.MilestoneEscrow,
+    abi: MILESTONE_ESCROW_ABI,
+    functionName: "feeBps",
+    chainId: aevumTestnet.id,
+    query: { enabled: IS_PROTOCOL_DEPLOYED },
+  });
+
+  const effectiveFeeBps =
+    IS_PROTOCOL_DEPLOYED && onChainFeeBps !== undefined
+      ? BigInt(onChainFeeBps)
+      : PROTOCOL_FEE_BPS;
 
   const disputeIdsToFetch = useMemo<bigint[]>(() => {
     if (!IS_PROTOCOL_DEPLOYED || !onChainTotalDisputes) return [];
@@ -363,6 +412,51 @@ export function DisputesClient() {
     },
   });
 
+  // Hydrate each unique dispute projectId with ProjectManager.getProject & getProjectMilestones
+  const uniqueDisputeProjectIds = useMemo<bigint[]>(() => {
+    if (!IS_PROTOCOL_DEPLOYED || !onChainDisputesRaw) return [];
+    const seen = new Set<string>();
+    const ids: bigint[] = [];
+    for (const item of onChainDisputesRaw) {
+      if (item.status !== "success" || !item.result) continue;
+      const d = item.result as unknown as OnChainDisputeTuple;
+      const key = d.projectId.toString();
+      if (!seen.has(key)) {
+        seen.add(key);
+        ids.push(d.projectId);
+      }
+    }
+    return ids;
+  }, [onChainDisputesRaw]);
+
+  const disputeProjectContracts = useMemo(() => {
+    if (!IS_PROTOCOL_DEPLOYED || uniqueDisputeProjectIds.length === 0) return [];
+    return uniqueDisputeProjectIds.flatMap((pid) => [
+      {
+        address: CONTRACT_ADDRESSES.ProjectManager,
+        abi: PROJECT_MANAGER_ABI,
+        functionName: "getProject" as const,
+        args: [pid] as const,
+        chainId: aevumTestnet.id,
+      },
+      {
+        address: CONTRACT_ADDRESSES.ProjectManager,
+        abi: PROJECT_MANAGER_ABI,
+        functionName: "getProjectMilestones" as const,
+        args: [pid] as const,
+        chainId: aevumTestnet.id,
+      },
+    ]);
+  }, [uniqueDisputeProjectIds]);
+
+  const { data: onChainProjectsRaw, refetch: refetchDisputeProjects } =
+    useReadContracts({
+      contracts: disputeProjectContracts,
+      query: {
+        enabled: IS_PROTOCOL_DEPLOYED && disputeProjectContracts.length > 0,
+      },
+    });
+
   /* ------------------------------------------------------------------------ */
   /* Live On-Chain Writes (castVote & finalizeExpiredDispute)                 */
   /* ------------------------------------------------------------------------ */
@@ -374,10 +468,14 @@ export function DisputesClient() {
     reset: resetWrite,
   } = useWriteContract();
 
-  const { isLoading: isConfirmingTx, isSuccess: isTxConfirmed } =
-    useWaitForTransactionReceipt({
-      hash: pendingTxHash,
-    });
+  const {
+    isLoading: isConfirmingTx,
+    isSuccess: isTxConfirmed,
+    error: receiptError,
+  } = useWaitForTransactionReceipt({
+    hash: pendingTxHash,
+    chainId: aevumTestnet.id,
+  });
 
   const [pendingActionLabel, setPendingActionLabel] = useState<string | null>(
     null
@@ -397,6 +495,7 @@ export function DisputesClient() {
       void refetchDisputes();
       void refetchVotes();
       void refetchValidations();
+      void refetchDisputeProjects();
       resetWrite();
     }
   }, [
@@ -407,8 +506,22 @@ export function DisputesClient() {
     refetchDisputes,
     refetchVotes,
     refetchValidations,
+    refetchDisputeProjects,
     resetWrite,
   ]);
+
+  useEffect(() => {
+    if (!receiptError) return;
+    setPendingActionLabel(null);
+    pushToast({
+      title: "Arbitration Transaction Failed",
+      description:
+        receiptError.message.split("\n")[0]?.slice(0, 150) ||
+        "Transaction reverted on QDay Aevum.",
+      tone: "rose",
+    });
+    resetWrite();
+  }, [receiptError, resetWrite]);
 
   /* ------------------------------------------------------------------------ */
   /* Unified Disputes Model (On-Chain OR Interactive Preview)                 */
@@ -420,6 +533,33 @@ export function DisputesClient() {
     }
 
     if (!onChainDisputesRaw) return [];
+
+    // Build hydrated project + milestone lookup map
+    const hydratedProjectMap = new Map<
+      string,
+      {
+        project?: OnChainProjectTuple;
+        milestones: readonly OnChainMilestoneTuple[];
+      }
+    >();
+
+    if (onChainProjectsRaw) {
+      for (let i = 0; i < uniqueDisputeProjectIds.length; i += 1) {
+        const pidKey = uniqueDisputeProjectIds[i].toString();
+        const projItem = onChainProjectsRaw[i * 2];
+        const msItem = onChainProjectsRaw[i * 2 + 1];
+        hydratedProjectMap.set(pidKey, {
+          project:
+            projItem?.status === "success"
+              ? (projItem.result as unknown as OnChainProjectTuple)
+              : undefined,
+          milestones:
+            msItem?.status === "success"
+              ? (msItem.result as unknown as readonly OnChainMilestoneTuple[])
+              : [],
+        });
+      }
+    }
 
     const records: DisputeRecord[] = [];
     let seatCursor = 0;
@@ -495,23 +635,40 @@ export function DisputesClient() {
       const relVotes = Number(d.releaseVotes);
       const refVotes = Number(d.refundVotes);
 
+      const hydrated = hydratedProjectMap.get(d.projectId.toString());
+      const milestoneIdxNum = Number(d.milestoneIndex);
+      const ms = hydrated?.milestones[milestoneIdxNum];
+      const brief = hydrated?.project?.metadataURI
+        ? parseProjectBriefUri(hydrated.project.metadataURI)
+        : null;
+      const msSpec = ms?.descriptionURI
+        ? parseMilestoneSpecUri(ms.descriptionURI)
+        : null;
+
       records.push({
         disputeId: idNum,
         code: `#DSP-${String(idNum).padStart(2, "0")}`,
         projectId: Number(d.projectId),
-        projectTitle: `Project #${Number(d.projectId)}`,
-        milestoneIndex: Number(d.milestoneIndex),
-        milestoneTitle: `Milestone #${Number(d.milestoneIndex)}`,
-        amount: 0n,
+        projectTitle: brief?.title ?? `Project #${Number(d.projectId)}`,
+        milestoneIndex: milestoneIdxNum,
+        milestoneTitle: msSpec?.title ?? `Milestone #${milestoneIdxNum}`,
+        amount: ms?.amount ?? 0n,
         status: statusId,
         openedBy: d.openedBy,
-        clientAgentId: 1,
-        clientAddress: d.openedBy,
-        freelancerAgentId: 2,
-        freelancerAddress: d.openedBy,
-        deliverableURI: "On-chain Milestone Deliverable",
-        deliverableHash: ZERO_BYTES32,
+        clientAgentId: hydrated?.project
+          ? Number(hydrated.project.clientAgentId)
+          : 0,
+        clientAddress: hydrated?.project ? hydrated.project.client : d.openedBy,
+        freelancerAgentId: hydrated?.project
+          ? Number(hydrated.project.freelancerAgentId)
+          : 0,
+        freelancerAddress: hydrated?.project
+          ? hydrated.project.freelancer
+          : d.openedBy,
+        deliverableURI: ms?.deliverableURI || "No deliverable URI submitted",
+        deliverableHash: ms?.deliverableHash ?? ZERO_BYTES32,
         deliverableSummary:
+          msSpec?.deliverables ??
           "Milestone deliverable hash recorded in ProjectManager.",
         evidenceURI: d.evidenceURI,
         evidenceHash: d.evidenceHash,
@@ -534,6 +691,8 @@ export function DisputesClient() {
     onChainVotesRaw,
     onChainValidationsRaw,
     onChainOwnersRaw,
+    onChainProjectsRaw,
+    uniqueDisputeProjectIds,
     connectedAddress,
   ]);
 
@@ -622,16 +781,48 @@ export function DisputesClient() {
     if (!activeFeatured) {
       return { fee: 0n, freelancerNet: 0n, clientRefund: 0n };
     }
-    const fee = (activeFeatured.amount * PROTOCOL_FEE_BPS) / 10_000n;
+    const fee = (activeFeatured.amount * effectiveFeeBps) / 10_000n;
     const freelancerNet = activeFeatured.amount - fee;
     return {
       fee,
       freelancerNet,
       clientRefund: activeFeatured.amount,
     };
-  }, [activeFeatured]);
+  }, [activeFeatured, effectiveFeeBps]);
+
+  const effectiveFeeNum = Number(effectiveFeeBps);
+  const feePctLabel = (effectiveFeeNum / 100).toFixed(
+    effectiveFeeNum % 100 === 0 ? 0 : 2
+  );
+  const payoutPctLabel = ((10_000 - effectiveFeeNum) / 100).toFixed(
+    effectiveFeeNum % 100 === 0 ? 0 : 2
+  );
 
   const isBusy = isWritePending || isConfirmingTx;
+
+  async function ensureAevumNetwork(actionDescription: string): Promise<boolean> {
+    if (!isConnected) {
+      pushToast({
+        title: "Wallet Not Connected",
+        description: `Connect your wallet to QDay Aevum Testnet to ${actionDescription}.`,
+        tone: "rose",
+      });
+      return false;
+    }
+    if (chainId !== aevumTestnet.id) {
+      try {
+        await switchChainAsync({ chainId: aevumTestnet.id });
+      } catch {
+        pushToast({
+          title: "Wrong Network",
+          description: `Switch your wallet to QDay Aevum Testnet (Chain ID ${aevumTestnet.id}) to ${actionDescription}.`,
+          tone: "rose",
+        });
+        return false;
+      }
+    }
+    return true;
+  }
 
   /* ------------------------------------------------------------------------ */
   /* Quick Helpers for Verdict Form                                           */
@@ -676,7 +867,7 @@ export function DisputesClient() {
   /* Action Handlers: Cast Verdict & Finalize Expired                         */
   /* ------------------------------------------------------------------------ */
 
-  function handleSubmitVerdict() {
+  async function handleSubmitVerdict() {
     if (!activeFeatured || !userPendingSeat) return;
 
     const trimmedUri = reasoningInput.trim();
@@ -702,6 +893,7 @@ export function DisputesClient() {
     }
 
     if (IS_PROTOCOL_DEPLOYED) {
+      if (!(await ensureAevumNetwork("submit your arbiter verdict"))) return;
       setPendingActionLabel(
         `Verdict Cast (${selectedRuling === 1 ? "RELEASE" : "REFUND"})`
       );
@@ -796,10 +988,11 @@ export function DisputesClient() {
     }
   }
 
-  function handleFinalizeExpired() {
+  async function handleFinalizeExpired() {
     if (!activeFeatured || !isExpired) return;
 
     if (IS_PROTOCOL_DEPLOYED) {
+      if (!(await ensureAevumNetwork("finalize this expired dispute"))) return;
       setPendingActionLabel(`Finalized Expired ${activeFeatured.code}`);
       writeContract(
         {
@@ -1112,7 +1305,9 @@ export function DisputesClient() {
                 <span>
                   {isClientMounted
                     ? formatCountdown(remainingSec)
-                    : "47m 18s remaining"}
+                    : IS_PROTOCOL_DEPLOYED
+                      ? "Syncing..."
+                      : "47m 18s remaining"}
                 </span>
               </div>
 
@@ -1608,8 +1803,8 @@ export function DisputesClient() {
                       Freelancer
                     </div>
                     <div className="mt-1.5 font-mono text-[11px] text-slate-400">
-                      99% ({formatTUSD8(payoutBreakdown.freelancerNet)}) to
-                      Freelancer • 1% ({formatTUSD8(payoutBreakdown.fee)})
+                      {payoutPctLabel}% ({formatTUSD8(payoutBreakdown.freelancerNet)}) to
+                      Freelancer • {feePctLabel}% ({formatTUSD8(payoutBreakdown.fee)})
                       protocol fee
                     </div>
                   </motion.button>
@@ -1716,14 +1911,18 @@ export function DisputesClient() {
                       </span>
                       <span
                         className={
-                          isValidHexBytes(proofHexInput)
-                            ? "text-teal-400"
-                            : "text-rose-400"
+                          !proofHexInput.trim()
+                            ? "text-slate-400"
+                            : isValidHexBytes(proofHexInput)
+                              ? "text-teal-400"
+                              : "text-rose-400"
                         }
                       >
-                        {isValidHexBytes(proofHexInput)
-                          ? `Valid bytes (${Math.max(0, (proofHexInput.trim().length - 2) / 2)} bytes)`
-                          : "Invalid hex format"}
+                        {!proofHexInput.trim()
+                          ? "Optional (defaults to 0x)"
+                          : isValidHexBytes(proofHexInput)
+                            ? `Valid bytes (${Math.max(0, (proofHexInput.trim().length - 2) / 2)} bytes)`
+                            : "Invalid hex format"}
                       </span>
                     </div>
                   </div>

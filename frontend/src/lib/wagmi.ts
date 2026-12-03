@@ -8,7 +8,7 @@ export const wagmiConfig = getDefaultConfig({
     process.env.NEXT_PUBLIC_WC_PROJECT_ID || "trellis-qday-aevum-demo",
   chains: [aevumTestnet],
   transports: {
-    [aevumTestnet.id]: http(AEVUM_RPC_URL),
+    [aevumTestnet.id]: http(AEVUM_RPC_URL, { batch: { wait: 20 } }),
   },
   ssr: true,
 });

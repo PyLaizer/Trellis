@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type MouseEvent } from "react";
+import Link from "next/link";
 import {
   AnimatePresence,
   motion,
@@ -33,7 +34,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { hexToString, keccak256, stringToBytes } from "viem";
+import { hexToString, keccak256, stringToBytes, zeroAddress } from "viem";
 import { useReadContract, useReadContracts } from "wagmi";
 import { ProofInspectorModal } from "@/components/disputes/ProofInspectorModal";
 import {
@@ -223,7 +224,7 @@ function buildDisputeAdapterForProof(
         arbiterAgentId: log.validatorAgentId,
         name: log.validatorName,
         monogram: profile?.monogram ?? `A${log.validatorAgentId}`,
-        reputationScore: profile?.averageScore ?? 95,
+        reputationScore: profile?.averageScore ?? (IS_PROTOCOL_DEPLOYED ? 0 : 95),
         isYou: false,
         ruling: toRulingId(log.responseCode),
         votedAt: log.respondedAt,
@@ -255,7 +256,11 @@ function buildDisputeAdapterForProof(
       arbiterAgentId: seatId,
       name: candidate ? candidate.name : `Tribunal Seat #${seatId}`,
       monogram: candidate ? candidate.monogram : `A${seatId}`,
-      reputationScore: candidate ? candidate.averageScore : 95,
+      reputationScore: candidate
+        ? candidate.averageScore
+        : IS_PROTOCOL_DEPLOYED
+        ? 0
+        : 95,
       isYou: false,
       ruling: 0,
       votedAt: 0,
@@ -279,23 +284,35 @@ function buildDisputeAdapterForProof(
   return {
     disputeId: target.subjectId,
     code,
-    projectId: target.subjectId === 2 ? 102 : target.subjectId === 1 ? 89 : target.subjectId,
+    projectId: IS_PROTOCOL_DEPLOYED
+      ? target.subjectId
+      : target.subjectId === 2
+      ? 102
+      : target.subjectId === 1
+      ? 89
+      : target.subjectId,
     projectTitle: target.subjectLabel,
-    milestoneIndex: 1,
+    milestoneIndex: IS_PROTOCOL_DEPLOYED ? 0 : 1,
     milestoneTitle: target.subjectLabel,
     amount: 0n,
     status: releaseVotes >= 2 ? 1 : refundVotes >= 2 ? 2 : 0,
-    openedBy: "0x71C498301B5c488f59B4d7137D099310E8819A2B",
-    clientAgentId: 1,
-    clientAddress: "0x71C498301B5c488f59B4d7137D099310E8819A2B",
-    freelancerAgentId: 2,
-    freelancerAddress: "0x3A9f810C7d5B229aE8431bA10E447908c7544F1E",
+    openedBy: IS_PROTOCOL_DEPLOYED
+      ? zeroAddress
+      : "0x71C498301B5c488f59B4d7137D099310E8819A2B",
+    clientAgentId: IS_PROTOCOL_DEPLOYED ? 0 : 1,
+    clientAddress: IS_PROTOCOL_DEPLOYED
+      ? zeroAddress
+      : "0x71C498301B5c488f59B4d7137D099310E8819A2B",
+    freelancerAgentId: IS_PROTOCOL_DEPLOYED ? 0 : 2,
+    freelancerAddress: IS_PROTOCOL_DEPLOYED
+      ? zeroAddress
+      : "0x3A9f810C7d5B229aE8431bA10E447908c7544F1E",
     deliverableURI: "",
     deliverableHash: ZERO_BYTES32,
     deliverableSummary: "",
-    evidenceURI: "",
-    evidenceHash: ZERO_BYTES32,
-    evidenceSummary: "",
+    evidenceURI: target.proofURI,
+    evidenceHash: target.reasoningHash,
+    evidenceSummary: target.reasoningSummary,
     evidenceClaimTag: target.proofTypeLabel,
     createdAt: target.respondedAt,
     votingDeadline: target.respondedAt + 3600,
@@ -809,11 +826,17 @@ export function ReputationClient() {
     });
   }, [validationLogs, selectedAgentId, normalizedQuery]);
 
-  // Header aggregate stats
+  // Header aggregate stats (average only over agents with >= 1 on-chain review)
+  const ratedAgentsCount = useMemo(
+    () => agents.filter((a) => a.reviewCount > 0).length,
+    [agents]
+  );
+
   const protocolTrustAvg = useMemo(() => {
-    if (agents.length === 0) return 0;
-    const sum = agents.reduce((acc, a) => acc + a.averageScore, 0);
-    return Math.round(sum / agents.length);
+    const rated = agents.filter((a) => a.reviewCount > 0);
+    if (rated.length === 0) return 0;
+    const sum = rated.reduce((acc, a) => acc + a.averageScore, 0);
+    return Math.round(sum / rated.length);
   }, [agents]);
 
   const latestAnchoredBlock = useMemo(() => {
@@ -1048,7 +1071,7 @@ export function ReputationClient() {
                   Protocol Trust
                 </div>
                 <div className="mt-0.5 font-mono text-sm font-bold text-teal-400">
-                  {protocolTrustAvg}/100
+                  {ratedAgentsCount > 0 ? `${protocolTrustAvg}/100` : "—"}
                 </div>
               </div>
             </div>
@@ -1141,7 +1164,25 @@ export function ReputationClient() {
           </span>
         </div>
 
-        {topThreeAgents.length === 0 ? (
+        {IS_PROTOCOL_DEPLOYED && agents.length === 0 ? (
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-hairline bg-surface p-10 text-center">
+            <Award className="h-8 w-8 text-copper-400/80" />
+            <h3 className="mt-3 font-display text-sm font-semibold text-slate-100">
+              No ERC-8004 agents registered on QDay Aevum yet
+            </h3>
+            <p className="mt-1 max-w-md text-xs text-slate-400">
+              Mint the first ERC-8004 identity passport to start building
+              verifiable, payment-gated reputation and validation proofs.
+            </p>
+            <Link
+              href="/identity"
+              className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-copper px-4 py-2 text-xs font-semibold text-canvas shadow-[0_0_20px_rgba(234,122,61,0.25)] transition-colors hover:bg-copper-600"
+            >
+              Mint First Passport
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+        ) : topThreeAgents.length === 0 ? (
           <div className="rounded-2xl border border-hairline bg-surface p-8 text-center">
             <p className="text-sm text-slate-400">
               No verified ERC-8004 agents match your current filter.

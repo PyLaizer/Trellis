@@ -45,6 +45,7 @@ import {
   useAccount,
   useReadContract,
   useReadContracts,
+  useSwitchChain,
   useWaitForTransactionReceipt,
   useWriteContract,
 } from "wagmi";
@@ -64,6 +65,7 @@ import {
   IDENTITY_REGISTRY_ABI,
   MILESTONE_ESCROW_ABI,
   PROJECT_MANAGER_ABI,
+  REPUTATION_REGISTRY_ABI,
 } from "@/lib/contracts/abis";
 import {
   CONTRACT_ADDRESSES,
@@ -188,7 +190,8 @@ function getSettlementSummary(project: ProjectRecord): string {
 }
 
 export function ProjectsClient() {
-  const { address: connectedAddress, isConnected } = useAccount();
+  const { address: connectedAddress, isConnected, chainId } = useAccount();
+  const { switchChainAsync } = useSwitchChain();
 
   const builderSectionRef = useRef<HTMLDivElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
@@ -225,15 +228,25 @@ export function ProjectsClient() {
       id: "m-init-1",
       description: "Architecture Spec & Initial Deliverable",
       amount: "750.00",
-      dueDate: defaultDueDateOffset(14),
+      dueDate: "",
     },
     {
       id: "m-init-2",
       description: "Final Implementation & Test Verification",
       amount: "750.00",
-      dueDate: defaultDueDateOffset(28),
+      dueDate: "",
     },
   ]);
+
+  useEffect(() => {
+    setDraftMilestones((prev) =>
+      prev.map((row, idx) =>
+        row.dueDate
+          ? row
+          : { ...row, dueDate: defaultDueDateOffset(14 * (idx + 1)) }
+      )
+    );
+  }, []);
   const [builderError, setBuilderError] = useState<string | null>(null);
 
   // Modals, clipboard & toast
@@ -407,6 +420,25 @@ export function ProjectsClient() {
     },
   });
 
+  const reputationMulticallContracts = useMemo(() => {
+    if (!IS_PROTOCOL_DEPLOYED || liveAgentIds.length === 0) return [];
+    return liveAgentIds.map((id) => ({
+      address: CONTRACT_ADDRESSES.ReputationRegistry,
+      abi: REPUTATION_REGISTRY_ABI,
+      functionName: "getSummary" as const,
+      args: [BigInt(id)] as const,
+      chainId: aevumTestnet.id,
+    }));
+  }, [liveAgentIds]);
+
+  const { data: reputationResults } = useReadContracts({
+    contracts: reputationMulticallContracts,
+    query: {
+      enabled:
+        IS_PROTOCOL_DEPLOYED && reputationMulticallContracts.length > 0,
+    },
+  });
+
   const livePassports = useMemo<PassportRecord[]>(() => {
     if (!IS_PROTOCOL_DEPLOYED || !identityResults || liveAgentIds.length === 0) {
       return [];
@@ -418,6 +450,7 @@ export function ProjectsClient() {
       const ownerItem = identityResults[base];
       const infoItem = identityResults[base + 1];
       const uriItem = identityResults[base + 2];
+      const repItem = reputationResults?.[i];
       if (ownerItem?.status !== "success" || infoItem?.status !== "success") {
         continue;
       }
@@ -429,6 +462,13 @@ export function ProjectsClient() {
       };
       const agentURI =
         uriItem?.status === "success" ? String(uriItem.result) : "";
+      let reviewCount = 0;
+      let trustScore = 0;
+      if (repItem?.status === "success" && Array.isArray(repItem.result)) {
+        const [countRaw, avgRaw] = repItem.result as readonly [bigint, number];
+        reviewCount = Number(countRaw);
+        trustScore = Number(avgRaw);
+      }
       const role = toAgentRoleId(Number(info.role));
       const decoded = parseAgentCardUri(agentURI);
       const roleLabel = AGENT_ROLE_LABELS[role];
@@ -443,15 +483,18 @@ export function ProjectsClient() {
         subtitle: decoded?.description?.slice(0, 48) ?? `${roleLabel} Passport`,
         description: decoded?.description ?? "",
         endpoint: decoded?.services[0]?.endpoint ?? "",
-        trustScore: 95,
-        reviewCount: 0,
-        reviewLabel: "On-chain",
+        trustScore,
+        reviewCount,
+        reviewLabel:
+          reviewCount > 0
+            ? `${reviewCount} review${reviewCount === 1 ? "" : "s"}`
+            : "On-chain",
         tags: [roleLabel],
         metadata: {},
       });
     }
     return parsed;
-  }, [identityResults, liveAgentIds]);
+  }, [identityResults, reputationResults, liveAgentIds]);
 
   const liveProjects = useMemo<ProjectRecord[]>(() => {
     if (!IS_PROTOCOL_DEPLOYED || !projectResults || liveProjectIds.length === 0) {
@@ -521,9 +564,7 @@ export function ProjectsClient() {
       });
 
       const status = toProjectStatusId(Number(rawProj.status));
-      const isDirectHire =
-        freelancerAgentId > 0 &&
-        (status === 0 || rawProj.freelancer !== zeroAddress);
+      const isDirectHire = status === 0 && freelancerAgentId > 0;
 
       parsed.push({
         projectId,
@@ -534,7 +575,7 @@ export function ProjectsClient() {
         category: decodedBrief?.category ?? "Escrow",
         clientAgentId,
         clientName: clientPassport?.displayName ?? `Client #${clientAgentId}`,
-        clientTrustScore: clientPassport?.trustScore ?? 95,
+        clientTrustScore: clientPassport?.trustScore ?? 0,
         clientAddress: rawProj.client,
         freelancerAgentId,
         freelancerName:
@@ -881,7 +922,31 @@ export function ProjectsClient() {
     if (builderError) setBuilderError(null);
   }
 
-  function handleApproveStep() {
+  async function ensureAevumNetwork(actionDescription: string): Promise<boolean> {
+    if (!isConnected) {
+      showToast(
+        "error",
+        "Wallet Not Connected",
+        `Connect your wallet to QDay Aevum Testnet to ${actionDescription}.`
+      );
+      return false;
+    }
+    if (chainId !== aevumTestnet.id) {
+      try {
+        await switchChainAsync({ chainId: aevumTestnet.id });
+      } catch {
+        showToast(
+          "error",
+          "Wrong Network",
+          `Switch your wallet to QDay Aevum Testnet (Chain ID ${aevumTestnet.id}) to ${actionDescription}.`
+        );
+        return false;
+      }
+    }
+    return true;
+  }
+
+  async function handleApproveStep() {
     setBuilderError(null);
     if (totalLockAmount <= 0n) {
       setBuilderError("Enter valid milestone tUSD8 amounts before approving.");
@@ -893,14 +958,7 @@ export function ProjectsClient() {
     }
 
     if (IS_PROTOCOL_DEPLOYED) {
-      if (!isConnected) {
-        showToast(
-          "error",
-          "Wallet Not Connected",
-          "Connect your wallet to QDay Aevum Testnet to approve tUSD8."
-        );
-        return;
-      }
+      if (!(await ensureAevumNetwork("approve tUSD8"))) return;
       setLastWriteKind("approve");
       setPendingActionLabel(
         `Approve ${formatTUSD8(totalLockAmount)} tUSD8 for MilestoneEscrow`
@@ -924,7 +982,7 @@ export function ProjectsClient() {
     );
   }
 
-  function handleCreateProjectSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleCreateProjectSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBuilderError(null);
 
@@ -965,12 +1023,11 @@ export function ProjectsClient() {
     );
 
     if (IS_PROTOCOL_DEPLOYED) {
-      if (!isConnected) {
-        showToast(
-          "error",
-          "Wallet Not Connected",
-          "Connect your wallet to lock tUSD8 and create this escrow project."
-        );
+      if (
+        !(await ensureAevumNetwork(
+          "lock tUSD8 and create this escrow project"
+        ))
+      ) {
         return;
       }
       setLastWriteKind("create");
@@ -1063,16 +1120,12 @@ export function ProjectsClient() {
     );
   }
 
-  function handleConfirmAccept(projectId: number, freelancerAgentId: number) {
+  async function handleConfirmAccept(
+    projectId: number,
+    freelancerAgentId: number
+  ) {
     if (IS_PROTOCOL_DEPLOYED) {
-      if (!isConnected) {
-        showToast(
-          "error",
-          "Wallet Not Connected",
-          "Connect your wallet to accept this escrow project."
-        );
-        return;
-      }
+      if (!(await ensureAevumNetwork("accept this escrow project"))) return;
       setLastWriteKind("accept");
       setPendingActionLabel(
         `Accept #TRL-${projectId} as Agent #${freelancerAgentId}`
@@ -1112,16 +1165,9 @@ export function ProjectsClient() {
     );
   }
 
-  function handleConfirmCancel(projectId: number) {
+  async function handleConfirmCancel(projectId: number) {
     if (IS_PROTOCOL_DEPLOYED) {
-      if (!isConnected) {
-        showToast(
-          "error",
-          "Wallet Not Connected",
-          "Connect your wallet to cancel and refund this project."
-        );
-        return;
-      }
+      if (!(await ensureAevumNetwork("cancel and refund this project"))) return;
       setLastWriteKind("cancel");
       setPendingActionLabel(`Cancel & Refund #TRL-${projectId}`);
       writeContract({
