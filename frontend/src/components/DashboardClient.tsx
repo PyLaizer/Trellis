@@ -756,7 +756,7 @@ export function DashboardClient() {
     <div className="mx-auto max-w-[1400px] space-y-6 px-4 pt-6 sm:px-6 lg:px-8">
       {/* 1. Hero Banner Card */}
       <motion.section
-        initial={{ opacity: 0, y: 14 }}
+        initial={false}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
         onMouseMove={handleHeroMouseMove}
@@ -825,7 +825,7 @@ export function DashboardClient() {
       {/* 2. 4-Column KPI Metrics Row */}
       <motion.section
         variants={containerStagger}
-        initial="hidden"
+        initial={false}
         animate="show"
         className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
       >
@@ -1315,7 +1315,7 @@ export function DashboardClient() {
             ) : (
               <motion.div
                 variants={containerStagger}
-                initial="hidden"
+                initial={false}
                 animate="show"
                 className="space-y-3 p-5"
               >
