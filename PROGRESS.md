@@ -1,6 +1,6 @@
 # Trellis — Progress Tracker
 
-## Overall Status: 🟢 Stage 3C Merged into `main` — Ready for Stage 3D (Docs, Docker & Demo Script)
+## Overall Status: 🟢 Stage 3D Complete & Merged into `main` — Ready for Demo Video Recording (3E) & DoraHacks Submission (3F)
 
 ---
 
@@ -120,17 +120,17 @@
 - [x] Switched `dev` to Turbopack (`Ready in 1.26s`), slimmed RainbowKit connectors, fixed `CdpClient` stub & tablet responsive breakpoints, verified live across all 5 routes (0 errors)
 - **Status:** ✅ Complete & merged into `main`
 
-### Stage 3D: Documentation
-- [ ] README.md
-- [ ] Architecture docs
-- [ ] System diagrams
-- [ ] Setup guide
-- **Status:** ⬜ Not Started
+### Stage 3D: Documentation & Docker Packaging
+- [x] Production `README.md` (overview, problem, live Aevum contract table, ERC-8004, quick-start, Docker)
+- [x] `ARCHITECTURE.md` (Mermaid system & sequence diagrams, AccessControl matrix, security mitigations)
+- [x] `DEMO_SCRIPT.md` (timed 4-minute video pitch & live operational walkthrough)
+- [x] Docker packaging (`frontend/Dockerfile`, `docker-compose.yml`, `.dockerignore`, verified `output: "standalone"` build)
+- **Status:** ✅ Complete & merged into `main`
 
 ### Stage 3E: Demo Video
-- [ ] Script the walkthrough
+- [x] Script the walkthrough (`DEMO_SCRIPT.md`)
 - [ ] Record 3-5 min video
-- **Status:** ⬜ Not Started
+- **Status:** 🟡 Ready to Record
 
 ### Stage 3F: Submission
 - [ ] GitHub cleanup
