@@ -793,7 +793,7 @@ export function DashboardClient() {
             <p className="text-sm leading-relaxed text-slate-400 sm:text-base">
               Lock <span className="font-mono text-slate-200">tUSD8</span>{" "}
               milestone budgets on QDay Aevum, verify counterparties via
-              soulbound ERC-8004 identity passports, and settle disputes with
+              portable ERC-8004 identity passports, and settle disputes with
               2-of-3 Dilithium-3 AI arbiter consensus.
             </p>
           </div>

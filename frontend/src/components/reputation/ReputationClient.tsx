@@ -1190,7 +1190,7 @@ export function ReputationClient() {
         </div>
 
         {isInitialAgentsLoading ? (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
             <SkeletonCard lines={2} />
             <SkeletonCard lines={2} />
             <SkeletonCard lines={2} />
@@ -1230,7 +1230,7 @@ export function ReputationClient() {
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
             {topThreeAgents.map((agent, idx) => {
               const isArbiter = agent.role === "Arbiter";
               const isSelected = selectedAgentId === agent.agentId;

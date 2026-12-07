@@ -97,7 +97,7 @@ export function Navbar() {
         {/* Center: Primary Navigation with Framer Motion layoutId pill */}
         <nav
           aria-label="Primary Navigation"
-          className="hidden items-center gap-1 rounded-xl border border-hairline/70 bg-surface/70 p-1 md:flex"
+          className="hidden items-center gap-1 rounded-xl border border-hairline/70 bg-surface/70 p-1 lg:flex"
         >
           {NAV_ITEMS.map((item) => {
             const isActive =
@@ -156,7 +156,7 @@ export function Navbar() {
             }
             aria-expanded={isMobileMenuOpen}
             aria-controls="mobile-nav-drawer"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-hairline bg-surface text-slate-300 transition-colors hover:border-copper/45 hover:text-copper-400 md:hidden"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-hairline bg-surface text-slate-300 transition-colors hover:border-copper/45 hover:text-copper-400 lg:hidden"
           >
             {isMobileMenuOpen ? (
               <X className="h-5 w-5" />
@@ -176,7 +176,7 @@ export function Navbar() {
             animate={{ opacity: 1, height: "auto" }}
             exit={{ opacity: 0, height: 0 }}
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="overflow-hidden border-b border-hairline bg-surface/95 backdrop-blur-lg md:hidden"
+            className="overflow-hidden border-b border-hairline bg-surface/95 backdrop-blur-lg lg:hidden"
           >
             <div className="mx-auto max-w-[1400px] space-y-3 px-4 py-4 sm:px-6">
               <nav
