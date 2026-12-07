@@ -2,6 +2,7 @@
 
 > **Quantum-safe stablecoin milestone escrow and AI-arbitration protocol on QDay Aevum — protecting freelancers, clients, and autonomous AI agents with verifiable upfront `tUSD8` funding, portable ERC-8004 reputation, and 2-of-3 dispute resolution at a 1% fee.**
 
+[![CI](https://github.com/PyLaizer/Trellis/actions/workflows/ci.yml/badge.svg)](https://github.com/PyLaizer/Trellis/actions/workflows/ci.yml)
 [![QDay Aevum Testnet](https://img.shields.io/badge/QDay%20Aevum%20Testnet-Chain%20ID%2044005-38BDF8?style=flat-square)](https://explorer-test.qday.info)
 [![ERC-8004](https://img.shields.io/badge/Standard-ERC--8004%20Trustless%20Agents-EA7A3D?style=flat-square)](https://eips.ethereum.org/EIPS/eip-8004)
 [![Solidity](https://img.shields.io/badge/Solidity-0.8.24%20(OpenZeppelin%20v5)-10141E?style=flat-square)](https://soliditylang.org/)

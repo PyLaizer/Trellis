@@ -1,0 +1,78 @@
+name: Trellis CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contracts:
+    name: Smart Contracts (Compile, 82 Tests & AI Arbiter Demo)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Compile Solidity contracts (solc 0.8.24)
+        run: npm run compile
+
+      - name: Run unit & E2E integration tests (82 tests)
+        run: npm test
+
+      - name: Run autonomous AI Arbiter E2E demo
+        run: npm run arbiter:demo
+
+  frontend:
+    name: Frontend (Next.js 15 Typecheck & Production Build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      NEXT_PUBLIC_AEVUM_RPC_URL: https://rpc-test.qday.info
+      NEXT_PUBLIC_WC_PROJECT_ID: trellis-qday-aevum-ci
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: TypeScript strict typecheck
+        run: npx tsc --noEmit
+
+      - name: Build Next.js production standalone bundle
+        run: npm run build
+
+  docker:
+    name: Docker (Standalone Production Image Build)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Trellis frontend Docker image
+        run: docker build -f frontend/Dockerfile ./frontend -t trellis-web:ci
