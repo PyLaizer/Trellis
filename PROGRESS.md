@@ -1,6 +1,6 @@
 # Trellis — Progress Tracker
 
-## Overall Status: 🟢 Stage 3C Complete (`feat/stage-3c-ui-polish`) — Ready to Merge & Start Stage 3D (Docs + Docker)
+## Overall Status: 🟢 Stage 3C Merged into `main` — Ready for Stage 3D (Docs, Docker & Demo Script)
 
 ---
 
@@ -117,7 +117,8 @@
 - [x] Copper & Ice skeleton loading states (`frontend/src/components/ui/Skeleton.tsx`) across all 6 pages
 - [x] Global App Router `error.tsx` & `loading.tsx` + responsive mobile nav drawer in `Navbar.tsx`
 - [x] Verified clean `npm run build` on `feat/stage-3c-ui-polish` (0 TypeScript/lint errors)
-- **Status:** ✅ Complete (on branch `feat/stage-3c-ui-polish`)
+- [x] Switched `dev` to Turbopack (`Ready in 1.26s`), slimmed RainbowKit connectors, fixed `CdpClient` stub & tablet responsive breakpoints, verified live across all 5 routes (0 errors)
+- **Status:** ✅ Complete & merged into `main`
 
 ### Stage 3D: Documentation
 - [ ] README.md
