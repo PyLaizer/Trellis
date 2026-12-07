@@ -41,6 +41,7 @@ import {
   useWriteContract,
 } from "wagmi";
 import { AnimatedNumber } from "@/components/motion/AnimatedNumber";
+import { SkeletonCard, SkeletonLine } from "@/components/ui/Skeleton";
 import {
   ApproveMilestoneModal,
   OpenDisputeModal,
@@ -61,6 +62,7 @@ import {
   IS_PROTOCOL_DEPLOYED,
   TUSD8_DECIMALS,
 } from "@/lib/contracts/addresses";
+import { parseWeb3Error } from "@/lib/errorParser";
 import {
   explorerAddressUrl,
   explorerTxUrl,
@@ -361,6 +363,7 @@ export function ProjectWorkspaceClient({
   const {
     data: onChainMilestonesData,
     refetch: refetchMilestones,
+    isLoading: isLoadingOnChainMilestones,
   } = useReadContract({
     address: CONTRACT_ADDRESSES.ProjectManager,
     abi: PROJECT_MANAGER_ABI,
@@ -526,10 +529,23 @@ export function ProjectWorkspaceClient({
   const {
     isLoading: isConfirmingTx,
     isSuccess: isTxConfirmed,
+    error: receiptError,
   } = useWaitForTransactionReceipt({
     hash: pendingTxHash,
     chainId: aevumTestnet.id,
   });
+
+  useEffect(() => {
+    if (!receiptError) return;
+    setPendingActionLabel(null);
+    setPendingRatingSubmission(null);
+    pushToast({
+      title: "Transaction Reverted",
+      description: parseWeb3Error(receiptError),
+      tone: "rose",
+    });
+    resetWrite();
+  }, [receiptError, resetWrite]);
 
   const [pendingActionLabel, setPendingActionLabel] = useState<string | null>(
     null
@@ -789,7 +805,7 @@ export function ProjectWorkspaceClient({
             setPendingActionLabel(null);
             pushToast({
               title: "Submission Reverted",
-              description: err.message.slice(0, 140),
+              description: parseWeb3Error(err),
               tone: "rose",
             });
           },
@@ -860,7 +876,7 @@ export function ProjectWorkspaceClient({
             setPendingActionLabel(null);
             pushToast({
               title: "Approval Reverted",
-              description: err.message.slice(0, 140),
+              description: parseWeb3Error(err),
               tone: "rose",
             });
           },
@@ -942,7 +958,7 @@ export function ProjectWorkspaceClient({
             setPendingActionLabel(null);
             pushToast({
               title: "Dispute Escalation Failed",
-              description: err.message.slice(0, 140),
+              description: parseWeb3Error(err),
               tone: "rose",
             });
           },
@@ -1017,7 +1033,7 @@ export function ProjectWorkspaceClient({
             setPendingRatingSubmission(null);
             pushToast({
               title: "Rating Transaction Failed",
-              description: err.message.slice(0, 140),
+              description: parseWeb3Error(err),
               tone: "rose",
             });
           },
@@ -1064,15 +1080,23 @@ export function ProjectWorkspaceClient({
   /* Loading / Not Found States                                               */
   /* ------------------------------------------------------------------------ */
 
-  if (IS_PROTOCOL_DEPLOYED && isLoadingOnChainProject) {
+  if (
+    IS_PROTOCOL_DEPLOYED &&
+    (isLoadingOnChainProject || isLoadingOnChainMilestones)
+  ) {
     return (
-      <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
         <div className="space-y-6">
-          <div className="h-8 w-56 animate-pulse rounded-lg bg-surface" />
-          <div className="h-64 animate-pulse rounded-2xl border border-hairline bg-surface" />
+          <SkeletonLine className="h-7 w-52" />
+          <SkeletonCard lines={4} />
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            <div className="h-96 animate-pulse rounded-2xl border border-hairline bg-surface lg:col-span-8" />
-            <div className="h-96 animate-pulse rounded-2xl border border-hairline bg-surface lg:col-span-4" />
+            <div className="space-y-4 lg:col-span-8">
+              <SkeletonCard lines={3} />
+              <SkeletonCard lines={3} />
+            </div>
+            <div className="space-y-4 lg:col-span-4">
+              <SkeletonCard lines={4} />
+            </div>
           </div>
         </div>
       </div>

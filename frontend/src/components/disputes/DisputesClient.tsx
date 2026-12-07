@@ -39,6 +39,7 @@ import {
   useWriteContract,
 } from "wagmi";
 import { ProofInspectorModal } from "@/components/disputes/ProofInspectorModal";
+import { SkeletonCard } from "@/components/ui/Skeleton";
 import { aevumTestnet } from "@/lib/chains";
 import {
   DISPUTE_RESOLUTION_ABI,
@@ -51,6 +52,7 @@ import {
   CONTRACT_ADDRESSES,
   IS_PROTOCOL_DEPLOYED,
 } from "@/lib/contracts/addresses";
+import { parseWeb3Error } from "@/lib/errorParser";
 import {
   explorerAddressUrl,
   explorerTxUrl,
@@ -280,14 +282,17 @@ export function DisputesClient() {
   /* Live On-Chain Reads (when IS_PROTOCOL_DEPLOYED is true)                  */
   /* ------------------------------------------------------------------------ */
 
-  const { data: onChainTotalDisputes, refetch: refetchTotalDisputes } =
-    useReadContract({
-      address: CONTRACT_ADDRESSES.DisputeResolution,
-      abi: DISPUTE_RESOLUTION_ABI,
-      functionName: "totalDisputes",
-      chainId: aevumTestnet.id,
-      query: { enabled: IS_PROTOCOL_DEPLOYED },
-    });
+  const {
+    data: onChainTotalDisputes,
+    isLoading: isLoadingTotalDisputes,
+    refetch: refetchTotalDisputes,
+  } = useReadContract({
+    address: CONTRACT_ADDRESSES.DisputeResolution,
+    abi: DISPUTE_RESOLUTION_ABI,
+    functionName: "totalDisputes",
+    chainId: aevumTestnet.id,
+    query: { enabled: IS_PROTOCOL_DEPLOYED },
+  });
 
   const { data: onChainFeeBps } = useReadContract({
     address: CONTRACT_ADDRESSES.MilestoneEscrow,
@@ -309,19 +314,22 @@ export function DisputesClient() {
     return Array.from({ length: capped }, (_, idx) => BigInt(capped - idx));
   }, [onChainTotalDisputes]);
 
-  const { data: onChainDisputesRaw, refetch: refetchDisputes } =
-    useReadContracts({
-      contracts: disputeIdsToFetch.map((id) => ({
-        address: CONTRACT_ADDRESSES.DisputeResolution,
-        abi: DISPUTE_RESOLUTION_ABI,
-        functionName: "getDispute" as const,
-        args: [id] as const,
-        chainId: aevumTestnet.id,
-      })),
-      query: {
-        enabled: IS_PROTOCOL_DEPLOYED && disputeIdsToFetch.length > 0,
-      },
-    });
+  const {
+    data: onChainDisputesRaw,
+    isLoading: isLoadingDisputes,
+    refetch: refetchDisputes,
+  } = useReadContracts({
+    contracts: disputeIdsToFetch.map((id) => ({
+      address: CONTRACT_ADDRESSES.DisputeResolution,
+      abi: DISPUTE_RESOLUTION_ABI,
+      functionName: "getDispute" as const,
+      args: [id] as const,
+      chainId: aevumTestnet.id,
+    })),
+    query: {
+      enabled: IS_PROTOCOL_DEPLOYED && disputeIdsToFetch.length > 0,
+    },
+  });
 
   // Extract arbiter vote + validation + ownerOf multicalls for on-chain disputes
   const onChainSeatQueries = useMemo(() => {
@@ -515,13 +523,16 @@ export function DisputesClient() {
     setPendingActionLabel(null);
     pushToast({
       title: "Arbitration Transaction Failed",
-      description:
-        receiptError.message.split("\n")[0]?.slice(0, 150) ||
-        "Transaction reverted on QDay Aevum.",
+      description: parseWeb3Error(receiptError),
       tone: "rose",
     });
     resetWrite();
   }, [receiptError, resetWrite]);
+
+  const isInitialDisputesLoading =
+    IS_PROTOCOL_DEPLOYED &&
+    (isLoadingTotalDisputes ||
+      (disputeIdsToFetch.length > 0 && isLoadingDisputes));
 
   /* ------------------------------------------------------------------------ */
   /* Unified Disputes Model (On-Chain OR Interactive Preview)                 */
@@ -917,7 +928,7 @@ export function DisputesClient() {
             setPendingActionLabel(null);
             pushToast({
               title: "Vote Transaction Reverted",
-              description: err.message.slice(0, 150),
+              description: parseWeb3Error(err),
               tone: "rose",
             });
           },
@@ -1007,7 +1018,7 @@ export function DisputesClient() {
             setPendingActionLabel(null);
             pushToast({
               title: "Finalization Reverted",
-              description: err.message.slice(0, 150),
+              description: parseWeb3Error(err),
               tone: "rose",
             });
           },
@@ -1251,7 +1262,16 @@ export function DisputesClient() {
       {/* ==================================================================== */}
       {/* 3. FEATURED ACTIVE DISPUTE TRIBUNAL CARD                             */}
       {/* ==================================================================== */}
-      {activeFeatured ? (
+      {isInitialDisputesLoading ? (
+        <div className="space-y-4">
+          <SkeletonCard lines={4} />
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <SkeletonCard lines={2} />
+            <SkeletonCard lines={2} />
+            <SkeletonCard lines={2} />
+          </div>
+        </div>
+      ) : activeFeatured ? (
         <motion.section
           key={activeFeatured.disputeId}
           initial={{ opacity: 0, y: 10 }}

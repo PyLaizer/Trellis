@@ -32,6 +32,7 @@ import {
   useWriteContract,
 } from "wagmi";
 import { AnimatedNumber } from "@/components/motion/AnimatedNumber";
+import { SkeletonPassportCard } from "@/components/ui/Skeleton";
 import {
   SetMetadataModal,
   UpdateUriModal,
@@ -58,6 +59,7 @@ import {
   CONTRACT_ADDRESSES,
   IS_PROTOCOL_DEPLOYED,
 } from "@/lib/contracts/addresses";
+import { parseWeb3Error } from "@/lib/errorParser";
 import { explorerAddressUrl, explorerTxUrl, shortenAddress } from "@/lib/format";
 import {
   MOCK_EXTERNAL_ARBITERS,
@@ -194,6 +196,7 @@ export function IdentityClient() {
 
   const {
     data: liveTotalAgentsRaw,
+    isLoading: isLoadingTotalAgents,
     refetch: refetchTotalAgents,
   } = useReadContract({
     address: CONTRACT_ADDRESSES.IdentityRegistry,
@@ -267,13 +270,16 @@ export function IdentityClient() {
     }));
   }, [liveAgentIds]);
 
-  const { data: identityResults, refetch: refetchIdentityMulticall } =
-    useReadContracts({
-      contracts: identityContracts,
-      query: {
-        enabled: IS_PROTOCOL_DEPLOYED && identityContracts.length > 0,
-      },
-    });
+  const {
+    data: identityResults,
+    isLoading: isLoadingIdentityMulticall,
+    refetch: refetchIdentityMulticall,
+  } = useReadContracts({
+    contracts: identityContracts,
+    query: {
+      enabled: IS_PROTOCOL_DEPLOYED && identityContracts.length > 0,
+    },
+  });
 
   const { data: reputationResults, refetch: refetchReputationMulticall } =
     useReadContracts({
@@ -428,13 +434,16 @@ export function IdentityClient() {
   useEffect(() => {
     const err = writeError ?? receiptError;
     if (!err) return;
-    const message =
-      err.message.split("\n")[0]?.slice(0, 140) || "Transaction rejected.";
-    showToast("error", "Transaction Failed", message);
+    showToast("error", "Transaction Failed", parseWeb3Error(err));
     setPendingActionLabel(null);
     setLastWriteKind(null);
     resetWrite();
   }, [writeError, receiptError, resetWrite]);
+
+  const isInitialPassportsLoading =
+    IS_PROTOCOL_DEPLOYED &&
+    (isLoadingTotalAgents ||
+      (liveAgentIds.length > 0 && isLoadingIdentityMulticall));
 
   /* ------------------------------------------------------------------------ */
   /* Unified Data View (Live On-Chain vs Interactive Preview Mode)            */
@@ -1326,8 +1335,14 @@ export function IdentityClient() {
 
             {/* Passports Stack */}
             <div className="space-y-4 p-5 sm:p-6">
-              <AnimatePresence mode="popLayout">
-                {filteredUserPassports.length === 0 ? (
+              {isInitialPassportsLoading ? (
+                <div className="space-y-4">
+                  <SkeletonPassportCard />
+                  <SkeletonPassportCard />
+                </div>
+              ) : (
+                <AnimatePresence mode="popLayout">
+                  {filteredUserPassports.length === 0 ? (
                   <motion.div
                     key="empty-vault"
                     initial={{ opacity: 0 }}
@@ -1612,6 +1627,7 @@ export function IdentityClient() {
                   })
                 )}
               </AnimatePresence>
+              )}
             </div>
           </div>
         </div>
@@ -1636,7 +1652,13 @@ export function IdentityClient() {
           </span>
         </div>
 
-        {activeArbiterPool.length === 0 ? (
+        {isInitialPassportsLoading ? (
+          <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2 sm:p-6 lg:grid-cols-3">
+            <SkeletonPassportCard />
+            <SkeletonPassportCard />
+            <SkeletonPassportCard />
+          </div>
+        ) : activeArbiterPool.length === 0 ? (
           <div className="p-5 sm:p-6">
             <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-hairline bg-canvas/50 px-6 py-10 text-center">
               <Scale className="h-7 w-7 text-ice-400/70" />

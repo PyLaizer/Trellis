@@ -33,6 +33,11 @@ import {
 } from "wagmi";
 import { AnimatedNumber } from "@/components/motion/AnimatedNumber";
 import {
+  SkeletonCard,
+  SkeletonPassportCard,
+  SkeletonTableRows,
+} from "@/components/ui/Skeleton";
+import {
   AGENT_ROLE_LABELS,
   parseAgentCardUri,
   toAgentRoleId,
@@ -285,13 +290,14 @@ export function DashboardClient() {
     query: { enabled: IS_PROTOCOL_DEPLOYED },
   });
 
-  const { data: liveTotalProjects } = useReadContract({
-    address: CONTRACT_ADDRESSES.ProjectManager,
-    abi: PROJECT_MANAGER_ABI,
-    functionName: "totalProjects",
-    chainId: aevumTestnet.id,
-    query: { enabled: IS_PROTOCOL_DEPLOYED },
-  });
+  const { data: liveTotalProjects, isLoading: isLoadingTotalProjects } =
+    useReadContract({
+      address: CONTRACT_ADDRESSES.ProjectManager,
+      abi: PROJECT_MANAGER_ABI,
+      functionName: "totalProjects",
+      chainId: aevumTestnet.id,
+      query: { enabled: IS_PROTOCOL_DEPLOYED },
+    });
 
   const { data: liveActiveArbiters } = useReadContract({
     address: CONTRACT_ADDRESSES.IdentityRegistry,
@@ -343,12 +349,13 @@ export function DashboardClient() {
     });
   }, [liveProjectIds]);
 
-  const { data: liveProjectResults } = useReadContracts({
-    contracts: projectContracts,
-    query: {
-      enabled: IS_PROTOCOL_DEPLOYED && projectContracts.length > 0,
-    },
-  });
+  const { data: liveProjectResults, isLoading: isLoadingProjects } =
+    useReadContracts({
+      contracts: projectContracts,
+      query: {
+        enabled: IS_PROTOCOL_DEPLOYED && projectContracts.length > 0,
+      },
+    });
 
   const {
     liveProjects,
@@ -455,13 +462,14 @@ export function DashboardClient() {
   }, [liveProjectIds, liveProjectResults]);
 
   // Connected user's live ERC-8004 passports
-  const { data: liveTotalAgentsRaw } = useReadContract({
-    address: CONTRACT_ADDRESSES.IdentityRegistry,
-    abi: IDENTITY_REGISTRY_ABI,
-    functionName: "totalAgents",
-    chainId: aevumTestnet.id,
-    query: { enabled: IS_PROTOCOL_DEPLOYED && isConnected },
-  });
+  const { data: liveTotalAgentsRaw, isLoading: isLoadingTotalAgents } =
+    useReadContract({
+      address: CONTRACT_ADDRESSES.IdentityRegistry,
+      abi: IDENTITY_REGISTRY_ABI,
+      functionName: "totalAgents",
+      chainId: aevumTestnet.id,
+      query: { enabled: IS_PROTOCOL_DEPLOYED && isConnected },
+    });
 
   const liveAgentIds = useMemo<number[]>(() => {
     if (
@@ -514,13 +522,14 @@ export function DashboardClient() {
     });
   }, [isConnected, liveAgentIds]);
 
-  const { data: livePassportResults } = useReadContracts({
-    contracts: passportContracts,
-    query: {
-      enabled:
-        IS_PROTOCOL_DEPLOYED && isConnected && passportContracts.length > 0,
-    },
-  });
+  const { data: livePassportResults, isLoading: isLoadingPassports } =
+    useReadContracts({
+      contracts: passportContracts,
+      query: {
+        enabled:
+          IS_PROTOCOL_DEPLOYED && isConnected && passportContracts.length > 0,
+      },
+    });
 
   const liveUserPassports = useMemo<DashboardPassport[]>(() => {
     if (
@@ -593,13 +602,14 @@ export function DashboardClient() {
   }, [connectedAddress, isConnected, liveAgentIds, livePassportResults]);
 
   // Live Arbitration Feed from DisputeResolution
-  const { data: liveTotalDisputes } = useReadContract({
-    address: CONTRACT_ADDRESSES.DisputeResolution,
-    abi: DISPUTE_RESOLUTION_ABI,
-    functionName: "totalDisputes",
-    chainId: aevumTestnet.id,
-    query: { enabled: IS_PROTOCOL_DEPLOYED },
-  });
+  const { data: liveTotalDisputes, isLoading: isLoadingTotalDisputes } =
+    useReadContract({
+      address: CONTRACT_ADDRESSES.DisputeResolution,
+      abi: DISPUTE_RESOLUTION_ABI,
+      functionName: "totalDisputes",
+      chainId: aevumTestnet.id,
+      query: { enabled: IS_PROTOCOL_DEPLOYED },
+    });
 
   const liveDisputeIds = useMemo<number[]>(() => {
     if (!IS_PROTOCOL_DEPLOYED || typeof liveTotalDisputes !== "bigint") {
@@ -611,18 +621,32 @@ export function DashboardClient() {
     return Array.from({ length: count }, (_, idx) => total - idx);
   }, [liveTotalDisputes]);
 
-  const { data: liveDisputeResults } = useReadContracts({
-    contracts: liveDisputeIds.map((id) => ({
-      address: CONTRACT_ADDRESSES.DisputeResolution,
-      abi: DISPUTE_RESOLUTION_ABI,
-      functionName: "getDispute" as const,
-      args: [BigInt(id)] as const,
-      chainId: aevumTestnet.id,
-    })),
-    query: {
-      enabled: IS_PROTOCOL_DEPLOYED && liveDisputeIds.length > 0,
-    },
-  });
+  const { data: liveDisputeResults, isLoading: isLoadingDisputes } =
+    useReadContracts({
+      contracts: liveDisputeIds.map((id) => ({
+        address: CONTRACT_ADDRESSES.DisputeResolution,
+        abi: DISPUTE_RESOLUTION_ABI,
+        functionName: "getDispute" as const,
+        args: [BigInt(id)] as const,
+        chainId: aevumTestnet.id,
+      })),
+      query: {
+        enabled: IS_PROTOCOL_DEPLOYED && liveDisputeIds.length > 0,
+      },
+    });
+
+  const isInitialProjectsLoading =
+    IS_PROTOCOL_DEPLOYED &&
+    (isLoadingTotalProjects || (liveProjectIds.length > 0 && isLoadingProjects));
+
+  const isInitialPassportsLoading =
+    IS_PROTOCOL_DEPLOYED &&
+    isConnected &&
+    (isLoadingTotalAgents || (liveAgentIds.length > 0 && isLoadingPassports));
+
+  const isInitialDisputesLoading =
+    IS_PROTOCOL_DEPLOYED &&
+    (isLoadingTotalDisputes || (liveDisputeIds.length > 0 && isLoadingDisputes));
 
   const liveArbitrationFeed = useMemo<ArbitrationFeedRow[]>(() => {
     if (
@@ -732,7 +756,7 @@ export function DashboardClient() {
     <div className="mx-auto max-w-[1400px] space-y-6 px-4 pt-6 sm:px-6 lg:px-8">
       {/* 1. Hero Banner Card */}
       <motion.section
-        initial={{ opacity: 0, y: 14 }}
+        initial={false}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
         onMouseMove={handleHeroMouseMove}
@@ -769,7 +793,7 @@ export function DashboardClient() {
             <p className="text-sm leading-relaxed text-slate-400 sm:text-base">
               Lock <span className="font-mono text-slate-200">tUSD8</span>{" "}
               milestone budgets on QDay Aevum, verify counterparties via
-              soulbound ERC-8004 identity passports, and settle disputes with
+              portable ERC-8004 identity passports, and settle disputes with
               2-of-3 Dilithium-3 AI arbiter consensus.
             </p>
           </div>
@@ -801,7 +825,7 @@ export function DashboardClient() {
       {/* 2. 4-Column KPI Metrics Row */}
       <motion.section
         variants={containerStagger}
-        initial="hidden"
+        initial={false}
         animate="show"
         className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
       >
@@ -980,8 +1004,11 @@ export function DashboardClient() {
 
             {/* Animated Project Rows or Empty State */}
             <div className="divide-y divide-hairline/60">
-              <AnimatePresence mode="popLayout">
-                {IS_PROTOCOL_DEPLOYED && allProjects.length === 0 ? (
+              {isInitialProjectsLoading ? (
+                <SkeletonTableRows rows={4} />
+              ) : (
+                <AnimatePresence mode="popLayout">
+                  {IS_PROTOCOL_DEPLOYED && allProjects.length === 0 ? (
                   <motion.div
                     key="empty-projects-live"
                     initial={{ opacity: 0 }}
@@ -1095,6 +1122,7 @@ export function DashboardClient() {
                   ))
                 )}
               </AnimatePresence>
+              )}
             </div>
           </div>
 
@@ -1142,7 +1170,9 @@ export function DashboardClient() {
             </div>
 
             <div className="mt-4 space-y-3">
-              {IS_PROTOCOL_DEPLOYED && !isConnected ? (
+              {isInitialPassportsLoading ? (
+                <SkeletonPassportCard />
+              ) : IS_PROTOCOL_DEPLOYED && !isConnected ? (
                 <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-hairline bg-canvas/50 px-4 py-8 text-center">
                   <Wallet className="h-6 w-6 text-slate-500" />
                   <p className="mt-2.5 text-xs font-medium text-slate-200">
@@ -1261,7 +1291,12 @@ export function DashboardClient() {
               </div>
             </div>
 
-            {displayedArbitrationFeed.length === 0 ? (
+            {isInitialDisputesLoading ? (
+              <div className="space-y-3 p-5">
+                <SkeletonCard lines={2} />
+                <SkeletonCard lines={2} />
+              </div>
+            ) : displayedArbitrationFeed.length === 0 ? (
               <div className="flex flex-col items-center justify-center px-5 py-9 text-center">
                 <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-teal-500/30 bg-teal-500/10">
                   <ShieldCheck className="h-4 w-4 text-teal-400" />
@@ -1280,7 +1315,7 @@ export function DashboardClient() {
             ) : (
               <motion.div
                 variants={containerStagger}
-                initial="hidden"
+                initial={false}
                 animate="show"
                 className="space-y-3 p-5"
               >
