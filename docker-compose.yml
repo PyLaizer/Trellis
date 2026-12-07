@@ -1,0 +1,15 @@
+services:
+  trellis-web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_AEVUM_RPC_URL: ${AEVUM_RPC_URL:-https://rpc-test.qday.info}
+        NEXT_PUBLIC_WC_PROJECT_ID: ${NEXT_PUBLIC_WC_PROJECT_ID:-trellis-qday-aevum-demo}
+    container_name: trellis-qday-aevum
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - NEXT_PUBLIC_AEVUM_RPC_URL=${AEVUM_RPC_URL:-https://rpc-test.qday.info}
+    restart: unless-stopped

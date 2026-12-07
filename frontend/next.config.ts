@@ -4,6 +4,7 @@ import type { NextConfig } from "next";
 const emptyStubRelative = "./src/lib/emptyModule.ts";
 
 const nextConfig: NextConfig = {
+  output: "standalone",
   outputFileTracingRoot: path.join(__dirname),
   turbopack: {
     resolveAlias: {
