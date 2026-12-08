@@ -3,6 +3,12 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    --font-space-grotesk: "Space Grotesk";
+    --font-inter: "Inter";
+    --font-jetbrains-mono: "JetBrains Mono";
+  }
+
   html {
     color-scheme: dark;
     background-color: #080a0f;
