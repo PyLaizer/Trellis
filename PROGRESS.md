@@ -1,6 +1,6 @@
 # Trellis — Progress Tracker
 
-## Overall Status: 🟢 Stage 3D Complete & Merged into `main` — Ready for Demo Video Recording (3E) & DoraHacks Submission (3F)
+## Overall Status: 🚀 Live on QDay Aevum Testnet + Vercel (`https://trellis-flax-nine.vercel.app`) — Ready for DoraHacks Submission!
 
 ---
 
@@ -133,7 +133,7 @@
 - **Status:** 🟡 Ready to Record
 
 ### Stage 3F: Submission
-- [ ] GitHub cleanup
-- [ ] Contract verification
+- [x] GitHub cleanup + green 3-job GitHub Actions CI (`contracts`, `frontend`, `docker`)
+- [x] Live Vercel deployment (`https://trellis-flax-nine.vercel.app`) connected to QDay Aevum Testnet (`44005`)
 - [ ] Submit to DoraHacks
-- **Status:** ⬜ Not Started
+- **Status:** 🟡 Ready to Submit to DoraHacks
